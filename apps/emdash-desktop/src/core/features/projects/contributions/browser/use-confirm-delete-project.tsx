@@ -1,3 +1,4 @@
+import { toast } from '@emdash/ui/react/primitives';
 import { getAutomationsClient } from '@core/features/automations/api/browser/client';
 import { getProjectManagerStore } from '@core/features/projects/api/browser/stores/project-selectors';
 import { useOpenModal } from '@core/manifests/browser/modal-api';
@@ -55,7 +56,14 @@ export function useConfirmDeleteProject() {
       confirmLabel: 'Delete',
     });
     if (!outcome.success) return;
-    void getProjectManagerStore().deleteProject(projectId);
+    try {
+      await getProjectManagerStore().deleteProject(projectId);
+    } catch (error) {
+      toast.error('Could not delete project', {
+        description: error instanceof Error ? error.message : String(error),
+      });
+      return;
+    }
     onDeleted?.();
   };
 }
