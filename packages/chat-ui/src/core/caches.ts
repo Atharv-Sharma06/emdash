@@ -16,7 +16,7 @@
  *
  * Moved to per-instance (this file):
  *   blockCache       — string-keyed by messageId; unbounded; conflict vector.
- *   richInlineCache  — content-keyed; was unbounded.
+ *   richInlineCache  — content-keyed; bounded LRU 2000 (was unbounded).
  *   highlightCache   — content-keyed; bounded LRU 200, but leaked across instances.
  *   diffCache        — content-keyed; bounded LRU 100, but leaked across instances.
  *
@@ -193,7 +193,7 @@ function lruSet<V>(cache: Map<string, V>, key: string, val: V, maxSize: number):
 // Owned by ChatContext; survives view mounts/unmounts.
 
 export type SharedCaches = {
-  /** Return a cached PreparedRichInline for items; computes and caches on miss. */
+  /** Return a cached PreparedRichInline for items; computes and caches on miss (LRU 2000). */
   prepareRichInline(items: RichInlineItem[]): PreparedRichInline;
   /**
    * Syntax-highlight code; returns null for unsupported languages.
@@ -278,6 +278,10 @@ export type ParseCaches = {
 
 export type ChatCaches = SharedCaches & ParseCaches;
 
+// Streaming re-measures the growing tail paragraph with a new prefix key on
+// every chunk, so this cache must be bounded. 2000 covers every visible prose
+// segment plus the repeat measures within one streaming update.
+const RICH_INLINE_CACHE_MAX = 2000;
 const HIGHLIGHT_CACHE_MAX = 200;
 const DIFF_CACHE_MAX = 100;
 const MERMAID_CACHE_MAX = 100;
@@ -290,7 +294,7 @@ const MERMAID_CACHE_MAX = 100;
 export function createSharedCaches(highlighter?: ChatHighlighter): SharedCaches {
   const hl = highlighter ?? createDefaultHighlighter();
 
-  // Rich-inline text measurement cache — keyed by content.
+  // Rich-inline text measurement LRU — keyed by content.
   // Width-independent: prepareRichInline measures intrinsic glyph widths, not
   // line-broken layout, so the same prepared items are valid at any column width.
   const richInlineCache = new Map<string, PreparedRichInline>();
@@ -311,10 +315,10 @@ export function createSharedCaches(highlighter?: ChatHighlighter): SharedCaches 
   return {
     prepareRichInline(items) {
       const key = richInlineKey(items);
-      const cached = richInlineCache.get(key);
+      const cached = lruGet(richInlineCache, key);
       if (cached) return cached;
       const prepared = rawPrepareRichInline(items);
-      richInlineCache.set(key, prepared);
+      lruSet(richInlineCache, key, prepared, RICH_INLINE_CACHE_MAX);
       return prepared;
     },
 
