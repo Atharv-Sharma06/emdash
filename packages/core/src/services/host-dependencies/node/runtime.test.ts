@@ -87,6 +87,54 @@ describe('HostDependenciesRuntime.runSelfUpdateCommand', () => {
       { signal: expect.any(AbortSignal) }
     );
   });
+
+  it('returns command-failed when the update command exits non-zero', async () => {
+    const { exec } = createFakeExec({
+      initiallyInstalled: true,
+      exitCode: 1,
+      streamOutput: 'update failed: EACCES',
+    });
+    const runtime = createRuntime(exec, [
+      { ...definition, updateCommand: { kind: 'self', args: ['install', 'latest'] } },
+    ]);
+    const progress = vi.fn();
+
+    const result = await runtime.runSelfUpdateCommand('fake-agent', jobContext(progress));
+
+    expect(result).toEqual({
+      success: false,
+      error: {
+        type: 'command-failed',
+        message: 'Update command exited with code 1',
+        output: 'update failed: EACCES',
+        exitCode: 1,
+      },
+    });
+    expect(progress).not.toHaveBeenCalledWith({ phase: 'refreshing' });
+  });
+
+  it('returns command-failed when the update command is terminated without an exit code', async () => {
+    const { exec } = createFakeExec({
+      initiallyInstalled: true,
+      exitCode: null,
+      streamOutput: 'killed',
+    });
+    const runtime = createRuntime(exec, [
+      { ...definition, updateCommand: { kind: 'self', args: ['install', 'latest'] } },
+    ]);
+
+    const result = await runtime.runSelfUpdateCommand('fake-agent', jobContext());
+
+    expect(result).toEqual({
+      success: false,
+      error: {
+        type: 'command-failed',
+        message: 'Update command exited with code unknown',
+        output: 'killed',
+        exitCode: null,
+      },
+    });
+  });
 });
 
 describe('HostDependenciesRuntime.runInstallCommand', () => {
@@ -610,7 +658,7 @@ function createRuntime(
 function createFakeExec(options: {
   installedAfterStreaming?: boolean;
   initiallyInstalled?: boolean;
-  exitCode?: number;
+  exitCode?: number | null;
   installerMissing?: boolean;
   hostElevation?: HostElevation;
   binaryName?: string;
@@ -664,7 +712,7 @@ function createFakeExec(options: {
     }),
     execStreaming: vi.fn(async (_command, _args, onChunk) => {
       onChunk(options.streamOutput ?? 'install output');
-      const exitCode = options.exitCode ?? 0;
+      const exitCode = options.exitCode === undefined ? 0 : options.exitCode;
       if (exitCode === 0) installed = options.installedAfterStreaming ?? installed;
       return { exitCode };
     }),

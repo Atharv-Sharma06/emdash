@@ -231,12 +231,28 @@ export class HostDependenciesRuntime {
     const output = captureTail();
     try {
       ctx.progress({ phase: 'running' });
-      await this.deps.exec.execStreaming(
+      const result = await this.deps.exec.execStreaming(
         resolved.data.path,
         definition.updateCommand.args,
         output.onChunk,
         { signal: ctx.signal }
       );
+      // execStreaming resolves with non-zero (or null, when killed by a signal) exit codes.
+      if (result.exitCode !== 0) {
+        const tail = output.read();
+        this.deps.logger?.error('Host dependency update command failed', {
+          id,
+          command: resolved.data.path,
+          exitCode: result.exitCode,
+          output: tail,
+        });
+        return err({
+          type: 'command-failed',
+          message: `Update command exited with code ${result.exitCode ?? 'unknown'}`,
+          output: tail,
+          exitCode: result.exitCode,
+        });
+      }
       ctx.progress({ phase: 'refreshing' });
       return this.settleView(id);
     } catch (error) {
