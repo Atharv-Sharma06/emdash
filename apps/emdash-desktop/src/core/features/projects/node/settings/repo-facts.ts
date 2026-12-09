@@ -89,7 +89,11 @@ export function createRepoFactsCache(
     async get() {
       if (disposed) return null;
       if (!scope) start();
+      const attempt = scope;
       for (;;) {
+        // Another reader saw this attempt fail and reset it; answer its result rather than
+        // waiting on a subscription that no longer exists.
+        if (scope !== attempt) return null;
         const facts = current();
         if (facts === null) {
           log.warn('Repo-facts cache subscription failed; retrying on the next read', {
