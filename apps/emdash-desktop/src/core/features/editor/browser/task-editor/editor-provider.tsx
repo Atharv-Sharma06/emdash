@@ -239,13 +239,18 @@ export const EditorProvider = observer(function EditorProvider({
   useEffect(
     () =>
       autorun(() => {
-        const filePath = editorView.pendingConflictPath; // reactive
+        const pendingPath = editorView.pendingConflictPath; // reactive
+        if (!pendingPath) return;
+        if (!editorView.openFilePaths.includes(pendingPath)) return;
+        // Every pane mounts its own provider; only the first to claim the conflict shows it.
+        const filePath = editorView.claimConflictPrompt();
         if (!filePath) return;
-        if (!editorView.openFilePaths.includes(filePath)) return;
         void (async () => {
           const outcome = await openConflictModal({ filePath });
           if (outcome.success) {
             void editorView.resolveConflict(outcome.data);
+          } else {
+            editorView.releaseConflictPrompt(filePath);
           }
         })();
       }),

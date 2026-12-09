@@ -69,6 +69,11 @@ export class EditorViewStore {
   private activeRevealFileRequestId = 0;
   private activeRevealRun: Run<Result<string[], TreeMutationError>> | null = null;
   private disposeFilesExpansion: (() => void) | null = null;
+  /**
+   * Conflict path whose dialog is currently showing. Every pane's EditorProvider watches
+   * `pendingConflictPath`, so this keeps one pending conflict to one dialog.
+   */
+  private promptedConflictPath: string | null = null;
 
   constructor(
     paneLayout: PaneLayoutStore,
@@ -302,6 +307,22 @@ export class EditorViewStore {
   }
 
   /**
+   * Claims the pending conflict for a single dialog. Returns its path, or null when no
+   * conflict is pending or another pane is already showing the dialog for it.
+   */
+  claimConflictPrompt(): string | null {
+    const path = this.pendingConflictPath;
+    if (!path || this.promptedConflictPath === path) return null;
+    this.promptedConflictPath = path;
+    return path;
+  }
+
+  /** Releases a claimed conflict dialog that closed without a resolution. */
+  releaseConflictPrompt(path: string): void {
+    if (this.promptedConflictPath === path) this.promptedConflictPath = null;
+  }
+
+  /**
    * Resolves a pending conflict: either reloads buffer from disk ("Accept Incoming")
    * or writes the user's buffer to disk ("Keep Mine").
    */
@@ -309,6 +330,7 @@ export class EditorViewStore {
     if (this.hostAccess?.liveAction.kind === 'disabled') return;
     const path = this.pendingConflictPath;
     if (!path) return;
+    this.promptedConflictPath = null;
     runInAction(() => {
       this.pendingConflictPath = null;
     });
