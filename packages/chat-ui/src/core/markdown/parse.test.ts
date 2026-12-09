@@ -14,6 +14,7 @@
  * @vitest-environment jsdom
  */
 
+import { stringifyMention } from '@emdash/shared/markdown';
 import { describe, expect, it } from 'vitest';
 import type { CommandProvider } from './command-provider';
 import type { InlineMention, InlineRun, InlineText, ProseBlock, RuleBlock } from './document';
@@ -51,6 +52,18 @@ function textSegments(runs: InlineRun[]): string[] {
 // ── Bracket @[label](target) form ─────────────────────────────────────────────
 
 describe('bracket @[label](target) mention form', () => {
+  it.each([
+    ['foo].ts', 'src/foo].ts'],
+    ['[draft] notes.md', 'docs/[draft] notes.md'],
+    ['a.ts', 'src/<generated>/a.ts'],
+    ['a.ts', 'C:\\Users\\me\\a.ts'],
+    ['back\\slash.ts', '/tmp/back\\slash.ts'],
+  ])('round-trips a serialized mention for %s at %s', (label, target) => {
+    const runs = firstProseRuns(`See ${stringifyMention({ label, target, kind: 'file' })} now`);
+    expect(mentionLabels(runs)).toEqual([label]);
+    expect(mentionIds(runs)).toEqual([target]);
+  });
+
   it('resolves @[file.ts](/path/to/file.ts) to a single mention run', () => {
     const runs = firstProseRuns('@[file.ts](/path/to/file.ts)');
     expect(mentionLabels(runs)).toEqual(['file.ts']);
