@@ -3,11 +3,34 @@
  */
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { createRef, useEffect, useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PromptEditor } from './prompt-editor';
-import type { MentionItem, PromptEditorRef } from './types';
+import type { CommandItem, MentionItem, PromptEditorRef } from './types';
 
-afterEach(cleanup);
+// jsdom does not implement scrollIntoView, which ComboboxPopup calls for the highlighted row.
+const originalScrollIntoView = Element.prototype.scrollIntoView;
+beforeEach(() => {
+  Element.prototype.scrollIntoView = vi.fn();
+});
+afterEach(() => {
+  cleanup();
+  Element.prototype.scrollIntoView = originalScrollIntoView;
+});
+
+function placeCaretAtEnd(editor: HTMLElement) {
+  fireEvent.focus(editor);
+  const range = document.createRange();
+  range.selectNodeContents(editor.querySelector('p')!);
+  range.collapse(false);
+  window.getSelection()?.removeAllRanges();
+  window.getSelection()?.addRange(range);
+  fireEvent(document, new Event('selectionchange'));
+}
+
+function selectedOptionIndex(): number {
+  const options = Array.from(document.querySelectorAll('[role="option"]'));
+  return options.findIndex((option) => option.getAttribute('aria-selected') === 'true');
+}
 
 describe('PromptEditor', () => {
   it('keeps the Chat submit and clear behavior by default', async () => {
@@ -177,5 +200,84 @@ describe('PromptEditor', () => {
     fireEvent(document, new Event('selectionchange'));
 
     await waitFor(() => expect(queryCommands).toHaveBeenCalledWith('help'));
+  });
+
+  it('keeps the highlighted mention when the parent re-renders with unchanged results', async () => {
+    const editorRef = createRef<PromptEditorRef>();
+    const fileMention = (path: string): MentionItem => ({
+      id: path,
+      kind: 'file',
+      label: path,
+      name: path.split('/').pop(),
+    });
+    const mentionProvider = {
+      search: async () => ['src/utils/a.ts', 'src/utils/b.ts', 'src/utils/c.ts'].map(fileMention),
+    };
+
+    function Host({ tick }: { tick: number }) {
+      return (
+        <PromptEditor ref={editorRef} placeholder={`p${tick}`} mentionProvider={mentionProvider} />
+      );
+    }
+
+    const { getByTestId, rerender } = render(<Host tick={0} />);
+    await waitFor(() => expect(editorRef.current).not.toBeNull());
+    const editor = getByTestId('prompt-editor');
+
+    act(() => editorRef.current?.setText('@ut'));
+    placeCaretAtEnd(editor);
+    await waitFor(() => expect(document.querySelectorAll('[role="option"]')).toHaveLength(3));
+
+    fireEvent.keyDown(editor, { key: 'ArrowDown' });
+    fireEvent.keyDown(editor, { key: 'ArrowDown' });
+    expect(selectedOptionIndex()).toBe(2);
+
+    // Stand-in for an unrelated parent render, such as a streaming transcript update.
+    rerender(<Host tick={1} />);
+    expect(selectedOptionIndex()).toBe(2);
+
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(editorRef.current?.getText()).toContain('src/utils/c.ts');
+    expect(editorRef.current?.getText()).not.toContain('src/utils/a.ts');
+  });
+
+  it('keeps the highlighted command when the parent re-renders with unchanged results', async () => {
+    const editorRef = createRef<PromptEditorRef>();
+    const onCommand = vi.fn();
+    const commands: CommandItem[] = ['alpha', 'beta', 'gamma'].map((name) => ({
+      id: name,
+      name,
+      behavior: 'execute',
+    }));
+    const queryCommands = async () => commands;
+
+    function Host({ tick }: { tick: number }) {
+      return (
+        <PromptEditor
+          ref={editorRef}
+          placeholder={`p${tick}`}
+          queryCommands={queryCommands}
+          onCommand={onCommand}
+        />
+      );
+    }
+
+    const { getByTestId, rerender } = render(<Host tick={0} />);
+    await waitFor(() => expect(editorRef.current).not.toBeNull());
+    const editor = getByTestId('prompt-editor');
+
+    act(() => editorRef.current?.setText('/'));
+    placeCaretAtEnd(editor);
+    await waitFor(() => expect(document.querySelectorAll('[role="option"]')).toHaveLength(3));
+
+    fireEvent.keyDown(editor, { key: 'ArrowDown' });
+    expect(selectedOptionIndex()).toBe(1);
+
+    rerender(<Host tick={1} />);
+    expect(selectedOptionIndex()).toBe(1);
+
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(onCommand).toHaveBeenCalledOnce();
+    expect(onCommand).toHaveBeenCalledWith(expect.objectContaining({ id: 'beta' }));
   });
 });
