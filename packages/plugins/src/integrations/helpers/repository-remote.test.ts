@@ -48,6 +48,51 @@ describe('resolveInstanceRemote', () => {
     });
   });
 
+  it('strips the instance base path from HTTPS remote slugs', () => {
+    expect(
+      resolveInstanceRemote(
+        'https://example.com/forgejo/org/repo.git',
+        'https://example.com/forgejo',
+        'Forgejo'
+      )
+    ).toEqual({
+      success: true,
+      data: { host: 'example.com', slug: 'org/repo' },
+    });
+  });
+
+  it('keeps SSH and unprefixed HTTPS slugs on a sub-path instance', () => {
+    expect(
+      resolveInstanceRemote('git@example.com:org/repo.git', 'https://example.com/gitlab', 'GitLab')
+    ).toEqual({
+      success: true,
+      data: { host: 'example.com', slug: 'org/repo' },
+    });
+    expect(
+      resolveInstanceRemote(
+        'https://example.com/group/repo',
+        'https://example.com/gitlab',
+        'GitLab'
+      )
+    ).toEqual({
+      success: true,
+      data: { host: 'example.com', slug: 'group/repo' },
+    });
+  });
+
+  it('rejects an HTTPS remote without a namespace below the instance base path', () => {
+    expect(
+      resolveInstanceRemote(
+        'https://example.com/gitlab/repo.git',
+        'https://example.com/gitlab',
+        'GitLab'
+      )
+    ).toEqual({
+      success: false,
+      error: { type: 'invalid_input', message: 'Unable to parse repository URL.' },
+    });
+  });
+
   it('rejects an invalid instance URL', () => {
     expect(
       resolveInstanceRemote('https://forgejo.example.com/org/repo.git', 'not a url', 'Forgejo')
@@ -94,6 +139,19 @@ describe('resolveRemoteRepository', () => {
   it('resolves an owner/repo repository from an scp-like SSH remote', () => {
     expect(
       resolveRemoteRepository('git@forgejo.example.com:org/repo.git', instanceUrl, 'Forgejo')
+    ).toEqual({
+      success: true,
+      data: { owner: 'org', repo: 'repo', slug: 'org/repo' },
+    });
+  });
+
+  it('resolves an owner/repo repository on an instance with a port and base path', () => {
+    expect(
+      resolveRemoteRepository(
+        'https://example.com:3000/forgejo/org/repo.git',
+        'https://example.com:3000/forgejo',
+        'Forgejo'
+      )
     ).toEqual({
       success: true,
       data: { owner: 'org', repo: 'repo', slug: 'org/repo' },
