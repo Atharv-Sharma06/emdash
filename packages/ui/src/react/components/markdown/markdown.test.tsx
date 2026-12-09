@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { Markdown } from './markdown';
 import { sanitizeSchema } from './sanitize-schema';
+import * as styles from './markdown.css';
 
 describe('Markdown', () => {
   describe('sanitize-before-KaTeX pipeline', () => {
@@ -148,6 +149,28 @@ describe('Markdown', () => {
         },
         { timeout: 10_000 }
       );
+    });
+  });
+
+  describe('code block detection', () => {
+    it('renders a fenced block without a language as block code', () => {
+      const { container } = render(
+        <Markdown variant="full" content={'```\nplain one\nplain two\n```'} />
+      );
+      const code = container.querySelector('pre > code');
+      expect(code?.className).toBe(styles.codeBlockFull);
+      expect(code?.textContent).toContain('plain one');
+    });
+
+    it('renders a fenced block without a language as block code in compact', () => {
+      const { container } = render(<Markdown variant="compact" content={'```\nplain\n```'} />);
+      expect(container.querySelector('pre > code')?.className).toBe(styles.codeBlockCompact);
+    });
+
+    it('keeps inline code inline', () => {
+      const { container } = render(<Markdown variant="full" content={'Run `pnpm test` now'} />);
+      expect(container.querySelector('pre')).toBeNull();
+      expect(container.querySelector('code')?.className).toBe(styles.inlineCodeFull);
     });
   });
 
