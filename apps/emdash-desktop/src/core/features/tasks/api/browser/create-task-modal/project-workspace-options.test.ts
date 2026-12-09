@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ProjectWorkspaceRow } from '@core/primitives/workspaces/api';
-import { projectWorkspaceOption } from './project-workspace-options';
+import {
+  findBranchConflict,
+  projectWorkspaceOption,
+  type ProjectWorkspaceOption,
+} from './project-workspace-options';
 
 describe('projectWorkspaceOption', () => {
   it('projects an unlinked adopted registry row into an available task option', () => {
@@ -45,3 +49,46 @@ function workspaceRow(overrides: Partial<ProjectWorkspaceRow> = {}): ProjectWork
     ...overrides,
   };
 }
+
+describe('findBranchConflict', () => {
+  function option(branchName: string, overrides: Partial<ProjectWorkspaceOption> = {}) {
+    return {
+      key: branchName,
+      workspaceId: branchName,
+      kind: 'worktree' as const,
+      path: `/repo/${branchName}`,
+      branchName,
+      linesAdded: null,
+      linesDeleted: null,
+      taskName: null,
+      isLive: false,
+      linkedTaskCount: 0,
+      ...overrides,
+    };
+  }
+
+  it('does not treat a slash-named local branch as checking out its suffix', () => {
+    expect(findBranchConflict([option('feature/login')], 'login', ['origin'])).toBeNull();
+  });
+
+  it('matches an exact branch name', () => {
+    const worktree = option('feature/login');
+    expect(findBranchConflict([worktree], 'feature/login', ['origin'])).toBe(worktree);
+  });
+
+  it('matches a legacy row qualified with a known remote', () => {
+    const worktree = option('origin/main');
+    expect(findBranchConflict([worktree], 'main', ['origin', 'upstream'])).toBe(worktree);
+    expect(findBranchConflict([worktree], 'main', ['upstream'])).toBeNull();
+  });
+
+  it('ignores the repository root and disabled worktrees', () => {
+    expect(
+      findBranchConflict(
+        [option('main', { kind: 'repository' }), option('main', { disabledReason: 'Missing' })],
+        'main',
+        []
+      )
+    ).toBeNull();
+  });
+});
