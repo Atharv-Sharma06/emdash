@@ -3,9 +3,10 @@
  *
  * Law, for every pull request (any provider, status, draft flag, merge state, check summary and
  * checks):
- * - merging is offered only for an open, non-draft pull request whose merge state is CLEAN;
+ * - merging is offered only for an open, non-draft pull request whose merge state is CLEAN or
+ *   HAS_HOOKS (mergeable on GitHub Enterprise with pre-receive hooks);
  * - bypassing requirements is offered only for an open, non-draft GitHub pull request that is
- *   BEHIND, BLOCKED, HAS_HOOKS or UNSTABLE;
+ *   BEHIND, BLOCKED or UNSTABLE;
  * - an UNSTABLE pull request whose checks are only skipped or cancelled is never shown as
  *   having passing checks.
  *
@@ -59,10 +60,9 @@ describe('computeMergeUiState', () => {
       fc.property(pr, (p) => {
         const state = computeMergeUiState(p);
         const openReady = p.status === 'open' && !p.isDraft;
-        expect(state.canMerge).toBe(openReady && p.mergeStateStatus === 'CLEAN');
-        const bypassable = ['BEHIND', 'BLOCKED', 'HAS_HOOKS', 'UNSTABLE'].includes(
-          p.mergeStateStatus ?? ''
-        );
+        const mergeable = ['CLEAN', 'HAS_HOOKS'].includes(p.mergeStateStatus ?? '');
+        expect(state.canMerge).toBe(openReady && mergeable);
+        const bypassable = ['BEHIND', 'BLOCKED', 'UNSTABLE'].includes(p.mergeStateStatus ?? '');
         expect(state.canBypassRequirements).toBe(
           openReady && p.provider !== 'gitlab' && bypassable
         );
