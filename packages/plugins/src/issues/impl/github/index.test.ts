@@ -78,6 +78,60 @@ describe('github issues plugin', () => {
     });
   });
 
+  it('keeps paging past pull requests until the issue limit is filled', async () => {
+    const pullRequest = (number: number) => ({
+      number,
+      title: `PR ${number}`,
+      html_url: `https://github.com/acme/widgets/pull/${number}`,
+      state: 'open',
+      pull_request: { url: `https://api.github.com/repos/acme/widgets/pulls/${number}` },
+    });
+    const issue = (number: number) => ({
+      number,
+      title: `Issue ${number}`,
+      html_url: `https://github.com/acme/widgets/issues/${number}`,
+      state: 'open',
+    });
+    const pages = [
+      [pullRequest(1), pullRequest(2), pullRequest(3)],
+      [issue(4), pullRequest(5), issue(6)],
+      [issue(7), issue(8), issue(9)],
+    ];
+    const fetchMock = vi.fn((url: string) => {
+      const page = Number(new URL(url).searchParams.get('page'));
+      return Promise.resolve(jsonResponse(200, pages[page - 1] ?? []));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await issues.listIssues(host, { repositoryUrl, limit: 3 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(result.success && result.data.map((item) => item.identifier)).toEqual([
+      '#4',
+      '#6',
+      '#7',
+    ]);
+  });
+
+  it('stops paging when the repository runs out of open items', async () => {
+    const fetchMock = stubFetch(
+      jsonResponse(200, [
+        {
+          number: 1,
+          title: 'PR',
+          html_url: 'https://github.com/acme/widgets/pull/1',
+          state: 'open',
+          pull_request: { url: 'https://api.github.com/repos/acme/widgets/pulls/1' },
+        },
+      ])
+    );
+
+    const result = await issues.listIssues(host, { repositoryUrl, limit: 3 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({ success: true, data: [] });
+  });
+
   it('targets a GitHub Enterprise API base URL from credentials', async () => {
     const fetchMock = stubFetch(jsonResponse(200, []));
     const ghesHost = {
