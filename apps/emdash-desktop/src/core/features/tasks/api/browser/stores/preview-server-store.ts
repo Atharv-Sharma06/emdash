@@ -39,6 +39,11 @@ export class PreviewServerStore implements Disposable {
   private started = false;
   private hasObserved = false;
   private unsubscribeEvents: (() => void) | undefined;
+  /**
+   * Identity of the current event subscription, set while it is pending or live. Lets a
+   * subscribe that resolves after being superseded or cancelled release itself.
+   */
+  private eventsToken: object | null = null;
   private readonly disposeHostReaction: () => void;
 
   constructor({ projectId, workspaceId, connectionId, hostAccess }: PreviewServerStoreOptions) {
@@ -72,12 +77,11 @@ export class PreviewServerStore implements Disposable {
       (state) => {
         if (!this.started) return;
         if (state !== undefined && state.kind !== 'ready') {
-          this.unsubscribeEvents?.();
-          this.unsubscribeEvents = undefined;
+          this.stopEvents();
           return;
         }
         void this.serversResource.load();
-        if (!this.unsubscribeEvents) void this.subscribeEvents();
+        void this.subscribeEvents();
       }
     );
   }
@@ -159,16 +163,44 @@ export class PreviewServerStore implements Disposable {
   dispose(): void {
     this.disposeHostReaction();
     this.started = false;
+    this.stopEvents();
+    this.serversResource.dispose();
+  }
+
+  private stopEvents(): void {
+    this.eventsToken = null;
     this.unsubscribeEvents?.();
     this.unsubscribeEvents = undefined;
-    this.serversResource.dispose();
   }
 
   private async subscribeEvents(): Promise<void> {
     if (this.hostAccess?.liveAction.kind === 'disabled') return;
-    const client = await getPreviewServersClient();
-    const unsubscribe = await client.events.subscribe(undefined, {
+    // Already subscribed or subscribing: a second subscription would leak its handle.
+    if (this.eventsToken) return;
+    const token = {};
+    this.eventsToken = token;
+    let unsubscribe: () => void;
+    try {
+      const client = await getPreviewServersClient();
+      unsubscribe = await this.subscribeWithClient(client, token);
+    } catch (error) {
+      if (this.eventsToken === token) this.eventsToken = null;
+      throw error;
+    }
+    if (this.eventsToken !== token || !this.started) {
+      unsubscribe();
+      return;
+    }
+    this.unsubscribeEvents = unsubscribe;
+  }
+
+  private subscribeWithClient(
+    client: Awaited<ReturnType<typeof getPreviewServersClient>>,
+    token: object
+  ): Promise<() => void> {
+    return client.events.subscribe(undefined, {
       onEvent: (event) => {
+        if (this.eventsToken !== token) return;
         runInAction(() => {
           this.hasObserved = true;
         });
@@ -186,13 +218,10 @@ export class PreviewServerStore implements Disposable {
         }
         this.serversResource.setValue(next);
       },
-      onGap: () => this.serversResource.invalidate(),
+      onGap: () => {
+        if (this.eventsToken === token) this.serversResource.invalidate();
+      },
     });
-    if (!this.started) {
-      unsubscribe();
-      return;
-    }
-    this.unsubscribeEvents = unsubscribe;
   }
 }
 
