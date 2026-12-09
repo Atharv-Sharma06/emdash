@@ -2,7 +2,8 @@ import { scriptsContract } from '@emdash/core/runtimes/scripts/api';
 import type { TerminalDevServer, TerminalDevServerList } from '@emdash/core/runtimes/terminals/api';
 import { terminalsContract } from '@emdash/core/runtimes/terminals/api';
 import { createScope } from '@emdash/shared/concurrency';
-import { observe, remote, whenReady } from '@emdash/wire/state';
+import { WireError } from '@emdash/wire/rpc';
+import { observe, remote, whenReady, type Snapshot } from '@emdash/wire/state';
 import {
   hostFileRefFromNativePath,
   nativePathFromHost,
@@ -163,8 +164,20 @@ export async function createDevServerBridge(
       },
       { scope }
     );
-    await whenReady(member.states.list, { scope });
-    await whenReady(scriptMember.states.list, { scope });
+    // whenReady also resolves on 'error', and a replica whose initial snapshot failed never
+    // re-attaches by itself: reject so the caller disposes this scope and retries the attach.
+    const terminalsReady = await whenReady(member.states.list, { scope });
+    if (attachFailed(terminalsReady)) {
+      throw new Error('dev-server-bridge: terminals devServers snapshot failed', {
+        cause: terminalsReady.error,
+      });
+    }
+    const scriptsReady = await whenReady(scriptMember.states.list, { scope });
+    if (attachFailed(scriptsReady)) {
+      throw new Error('dev-server-bridge: scripts devServers snapshot failed', {
+        cause: scriptsReady.error,
+      });
+    }
     await syncChain;
   } catch (error) {
     unregisterStopHandler();
@@ -316,6 +329,15 @@ function sendInterrupt(
     });
   }
   return client.terminals.sendInput({ key: devServer.key, data: '\x03' });
+}
+
+/**
+ * An error snapshot means the replica's initial attach failed, except TOO_LARGE: that replica
+ * stays attached and recovers by itself once the value fits.
+ */
+function attachFailed(snapshot: Snapshot<unknown>): boolean {
+  if (snapshot.status !== 'error') return false;
+  return !(snapshot.error instanceof WireError && snapshot.error.code === 'TOO_LARGE');
 }
 
 function stopHandlerKey(hostContext: DevServerHostContext): string {
