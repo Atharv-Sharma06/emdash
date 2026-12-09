@@ -881,11 +881,31 @@ export class TaskManagerStore {
         getNavigation().invalidateSubject(taskSubject({ taskId: id }));
       }
     } catch (e) {
+      // A batch can fail after main already deleted some of its tasks. Restore only the tasks
+      // the host's task list still has; the rest are gone and their stores must not come back.
+      // Unregistered rows are client-only and never listed, so their absence proves nothing.
+      const listedIds = this._taskListData
+        ? new Set(this._taskListData.tasks.map((row) => row.id))
+        : null;
+      const gone: string[] = [];
       runInAction(() => {
         removed.forEach((t, id) => {
-          this.tasks.set(id, t);
+          if (listedIds && !listedIds.has(id) && !isUnregistered(t)) {
+            gone.push(id);
+            t.dispose();
+          } else {
+            // The task list may have re-created this row while the delete was in flight;
+            // put the original store (and its live state) back in place of that duplicate.
+            const duplicate = this.tasks.get(id);
+            this.tasks.set(id, t);
+            if (duplicate && duplicate !== t) duplicate.dispose();
+          }
         });
       });
+      for (const id of gone) {
+        this.failedCreateParams.delete(id);
+        getNavigation().invalidateSubject(taskSubject({ taskId: id }));
+      }
       toast.error(`Could not delete ${taskIds.length === 1 ? 'task' : 'tasks'}`, {
         description: formatErrorMessage(e),
       });

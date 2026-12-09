@@ -397,6 +397,55 @@ describe('TaskManagerStore lifecycle', () => {
     manager.dispose();
   });
 
+  it('does not resurrect tasks the host deleted before a batch delete failed', async () => {
+    const manager = makeTaskManager();
+    const kept = makeTask({ id: 'task-1', name: 'Kept' });
+    const deleted = makeTask({ id: 'task-2', name: 'Deleted' });
+    taskListState.set({
+      tasks: [
+        { ...kept, workspaceId: undefined },
+        { ...deleted, workspaceId: undefined },
+      ],
+    });
+    await manager.loadTasks();
+    const keptStore = manager.tasks.get('task-1');
+    const deletedStore = manager.tasks.get('task-2');
+    if (!keptStore || !deletedStore) throw new Error('task list did not load');
+    const disposeDeleted = vi.spyOn(deletedStore, 'dispose');
+
+    // Main removes task-2, the task list update lands, then the batch rejects for task-1.
+    mocks.deleteTasks.mockImplementationOnce(async () => {
+      taskListState.set({ tasks: [{ ...kept, workspaceId: undefined }] });
+      for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+      throw new Error('task-1 could not be deleted');
+    });
+
+    await expect(manager.deleteTasks(['task-1', 'task-2'])).rejects.toThrow(
+      'task-1 could not be deleted'
+    );
+
+    expect(manager.tasks.get('task-1')).toBe(keptStore);
+    expect(manager.tasks.has('task-2')).toBe(false);
+    expect(disposeDeleted).toHaveBeenCalled();
+    manager.dispose();
+  });
+
+  it('restores a failed-create row the task list never had when deleting it fails', async () => {
+    const manager = makeTaskManager();
+    await manager.loadTasks();
+    mocks.createTask.mockRejectedValueOnce(new Error('Request failed'));
+    await expect(manager.createTask(createParams)).rejects.toThrow('Request failed');
+    const row = manager.tasks.get(createParams.id);
+    if (!row) throw new Error('failed create row is missing');
+    mocks.deleteTasks.mockRejectedValueOnce(new Error('delete failed'));
+
+    await expect(manager.deleteTasks([createParams.id])).rejects.toThrow('delete failed');
+
+    expect(manager.tasks.get(createParams.id)).toBe(row);
+    expect(manager.canRetryFailedCreate(createParams.id)).toBe(true);
+    manager.dispose();
+  });
+
   it('restores an active Task from desktop session metadata without Host access', async () => {
     const manager = makeTaskManager();
     const task = makeTask();
