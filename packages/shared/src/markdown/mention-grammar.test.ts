@@ -38,6 +38,21 @@ describe('stringifyMention', () => {
     ).toBe('@[src/auth/jwt.ts](src/auth/jwt.ts)');
   });
 
+  it('escapes brackets and backslashes in the label', () => {
+    expect(stringifyMention({ label: 'foo].ts', target: 'src/foo.ts', kind: 'file' })).toBe(
+      '@[foo\\].ts](src/foo.ts)'
+    );
+  });
+
+  it('escapes angle brackets and backslashes inside an angle destination', () => {
+    expect(stringifyMention({ label: 'a.ts', target: 'src/<gen>/a.ts', kind: 'file' })).toBe(
+      '@[a.ts](<src/\\<gen\\>/a.ts>)'
+    );
+    expect(stringifyMention({ label: 'a.ts', target: 'C:\\a.ts', kind: 'file' })).toBe(
+      '@[a.ts](<C:\\\\a.ts>)'
+    );
+  });
+
   it('wraps target in angle brackets when it contains spaces', () => {
     expect(
       stringifyMention({
