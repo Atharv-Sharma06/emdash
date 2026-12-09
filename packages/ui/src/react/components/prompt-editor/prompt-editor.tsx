@@ -22,6 +22,7 @@ import {
   useCallback,
   useImperativeHandle,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -197,13 +198,21 @@ export const PromptEditor = forwardRef<PromptEditorRef, EditorViewProps>(
       });
     }, [model, props, viewId]);
     useImperativeHandle(ref, () => model, [model]);
+    // ComboboxPopup resets its highlight when `items` changes identity, so derive the popup
+    // items only when the suggestion results change, not on every parent render.
+    const mentionPopupItems = useMemo(
+      () => mentionSuggestion.items.map(mentionToPopupItem),
+      [mentionSuggestion.items]
+    );
+    const commandPopupItems = useMemo(
+      () => commandSuggestion.items.map(commandToPopupItem),
+      [commandSuggestion.items]
+    );
 
     if (providedModel && value !== undefined) {
       throw new Error('PromptEditor accepts either a model or a controlled value, not both');
     }
 
-    const mentionPopupItems = mentionSuggestion.items.map(mentionToPopupItem);
-    const commandPopupItems = commandSuggestion.items.map(commandToPopupItem);
     return (
       <>
         <div
