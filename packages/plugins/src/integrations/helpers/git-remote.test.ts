@@ -30,6 +30,13 @@ describe('parseGitRemoteUrl', () => {
     });
   });
 
+  it('parses https remotes with ports', () => {
+    expect(parseGitRemoteUrl('https://gitlab.example.com:8443/group/repo.git')).toEqual({
+      host: 'gitlab.example.com',
+      slug: 'group/repo',
+    });
+  });
+
   it('parses nested group slugs', () => {
     expect(parseGitRemoteUrl('https://gitlab.example.com/group/subgroup/repo.git')).toEqual({
       host: 'gitlab.example.com',

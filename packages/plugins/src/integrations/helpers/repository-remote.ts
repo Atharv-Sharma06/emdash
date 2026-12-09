@@ -34,7 +34,29 @@ export function resolveInstanceRemote(
   const hostMatch = checkRemoteHostMatchesInstance(remote.host, instanceUrl, providerName);
   if (!hostMatch.success) return err(hostMatch.error);
 
-  return ok(remote);
+  if (!remoteUrl.startsWith('http://') && !remoteUrl.startsWith('https://')) return ok(remote);
+
+  const slug = stripInstanceBasePath(remote.slug, instanceUrl);
+  if (!slug) {
+    return err({
+      type: 'invalid_input',
+      message: 'Unable to parse repository URL.',
+    });
+  }
+
+  return ok({ ...remote, slug });
+}
+
+/**
+ * HTTP(S) remotes of a sub-path install (e.g. `https://example.com/gitlab/group/repo`) carry the
+ * instance base path; the project slug is what follows it. Slugs without the prefix are kept.
+ */
+function stripInstanceBasePath(slug: string, instanceUrl: string): string | null {
+  const basePath = new URL(instanceUrl).pathname.split('/').filter(Boolean).join('/');
+  if (!basePath || !slug.startsWith(`${basePath}/`)) return slug;
+
+  const stripped = slug.slice(basePath.length + 1);
+  return stripped.split('/').length >= 2 ? stripped : null;
 }
 
 /** Resolve an `owner/repo` repository from a remote URL on the configured instance. */
