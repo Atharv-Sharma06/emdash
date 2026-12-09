@@ -136,14 +136,22 @@ export function DeviceSignIn({
   useEffect(() => {
     if (!waiting) return;
     const timer = setInterval(() => {
-      setSecondsLeft((seconds) => {
-        if (seconds > 1) return seconds - 1;
-        setState({ kind: 'error', message: 'The code expired. Try again.' });
-        return 0;
-      });
+      setSecondsLeft((seconds) => Math.max(0, seconds - 1));
     }, 1000);
     return () => clearInterval(timer);
   }, [waiting]);
+
+  // An expired code can no longer complete: cancel the flow so main stops polling the
+  // provider, instead of leaving it running until its deadline or the next retry.
+  useEffect(() => {
+    if (!waiting || secondsLeft > 0) return;
+    const flowId = flowIdRef.current;
+    flowIdRef.current = null;
+    if (flowId) {
+      void getIntegrationsClient().then((client) => client.cancelDeviceFlow({ flowId }));
+    }
+    setState({ kind: 'error', message: 'The code expired. Try again.' });
+  }, [secondsLeft, waiting]);
 
   useEffect(() => {
     if (openingIn === null || !verificationUrl) return;

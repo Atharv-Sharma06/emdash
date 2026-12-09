@@ -358,6 +358,26 @@ describe('GitLab device sign-in', () => {
     );
   });
 
+  it('cancels the flow as soon as the code expires', async () => {
+    client.startDeviceFlow.mockResolvedValueOnce({ ...started, expiresIn: 2 });
+    client.completeDeviceFlow.mockReturnValueOnce(new Promise(() => {}));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] });
+    try {
+      await startDeviceSignIn();
+      expect(client.cancelDeviceFlow).not.toHaveBeenCalled();
+      for (let second = 0; second < 2; second += 1) {
+        await act(async () => vi.advanceTimersByTime(1000));
+      }
+      expect(document.body.textContent).toContain('The code expired');
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await vi.waitFor(() =>
+      expect(client.cancelDeviceFlow).toHaveBeenCalledWith({ flowId: 'flow-1' })
+    );
+  });
+
   it('cancels the pending flow when the connect modal closes', async () => {
     client.startDeviceFlow.mockResolvedValue(started);
     client.completeDeviceFlow.mockReturnValue(new Promise(() => {}));
