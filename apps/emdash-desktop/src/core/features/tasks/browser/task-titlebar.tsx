@@ -32,6 +32,7 @@ import { OpenInMenu } from '@core/features/settings/contributions/browser/open-i
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { useGitActions } from '@core/features/source-control/api/browser/use-git-actions';
 import { gitCheckoutStoreToken } from '@core/features/source-control/contributions/browser/workspace-store-tokens';
+import { reportTaskActionFailure } from '@core/features/tasks/api/browser/report-task-action-failure';
 import {
   getRegisteredTaskData,
   getTaskStore,
@@ -295,7 +296,13 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
               <IssueSelector
                 value={taskPayload.linkedIssue ?? null}
                 onValueChange={(issue) => {
-                  void taskStore.updateLinkedIssue(issue ?? undefined);
+                  void taskStore
+                    .updateLinkedIssue(issue ?? undefined)
+                    .catch(
+                      reportTaskActionFailure(
+                        issue ? 'Could not link issue' : 'Could not unlink issue'
+                      )
+                    );
                 }}
                 projectId={projectId}
                 repositoryUrl={getGitRepositoryStore(projectId)?.canonicalRepositoryUrl ?? ''}
@@ -311,7 +318,15 @@ const ActiveTaskTitlebar = observer(function ActiveTaskTitlebar({
                 'text-foreground-muted ml-1',
                 taskPayload.isPinned && 'text-muted-foreground'
               )}
-              onClick={() => taskStore.setPinned(!taskPayload.isPinned)}
+              onClick={() =>
+                void taskStore
+                  .setPinned(!taskPayload.isPinned)
+                  .catch(
+                    reportTaskActionFailure(
+                      taskPayload.isPinned ? 'Could not unpin task' : 'Could not pin task'
+                    )
+                  )
+              }
             >
               <Pin
                 className={cn('size-3.5', taskPayload.isPinned && 'text-foreground-muted')}

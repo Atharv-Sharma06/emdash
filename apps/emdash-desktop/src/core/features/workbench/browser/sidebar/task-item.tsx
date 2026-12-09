@@ -5,6 +5,7 @@ import {
   getTaskGitCheckoutStore,
   getTaskPrAssociationStore,
 } from '@core/features/source-control/api/browser/stores/task-source-control-selectors';
+import { reportTaskActionFailure } from '@core/features/tasks/api/browser/report-task-action-failure';
 import { type TaskStore } from '@core/features/tasks/api/browser/stores/task-store';
 import {
   getTaskManagerStore,
@@ -59,7 +60,7 @@ export const SidebarTaskItem = observer(function SidebarTaskItem({
 
   const handleArchive = () => {
     if (isActive) navigate(projectViewDef({ projectId }));
-    void taskManager?.archiveTask(taskId);
+    void taskManager?.archiveTask(taskId).catch(reportTaskActionFailure('Could not archive task'));
   };
 
   const handleRename = () => {
@@ -99,8 +100,10 @@ export const SidebarTaskItem = observer(function SidebarTaskItem({
       canPin={canPin}
       isArchived={false}
       branchName={branchName}
-      onPin={() => void task.setPinned(true)}
-      onUnpin={() => void task.setPinned(false)}
+      onPin={() => void task.setPinned(true).catch(reportTaskActionFailure('Could not pin task'))}
+      onUnpin={() =>
+        void task.setPinned(false).catch(reportTaskActionFailure('Could not unpin task'))
+      }
       onRename={handleRename}
       onArchive={handleArchive}
       onReconnect={handleReconnect}

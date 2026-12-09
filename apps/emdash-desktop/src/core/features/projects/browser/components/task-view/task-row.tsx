@@ -10,6 +10,7 @@ import {
   getTaskGitCheckoutStore,
   getTaskPrAssociationStore,
 } from '@core/features/source-control/api/browser/stores/task-source-control-selectors';
+import { reportTaskActionFailure } from '@core/features/tasks/api/browser/report-task-action-failure';
 import { getTaskManagerStore } from '@core/features/tasks/api/browser/task-state/task-selectors';
 import { TaskContextMenu } from '@core/features/tasks/contributions/browser/task-context-menu';
 import { TaskGitDiffStats } from '@core/features/tasks/contributions/browser/task-git-diff-stats';
@@ -37,8 +38,14 @@ export const TaskRow = observer(function TaskRow({
   const openDeleteTask = useOpenModal('deleteTaskModal');
   const taskManager = getTaskManagerStore(task.data.projectId);
 
-  const handleArchive = () => void taskManager?.archiveTask(task.data.id);
-  const handleRestore = () => void taskManager?.restoreTask(task.data.id);
+  const handleArchive = () =>
+    void taskManager
+      ?.archiveTask(task.data.id)
+      .catch(reportTaskActionFailure('Could not archive task'));
+  const handleRestore = () =>
+    void taskManager
+      ?.restoreTask(task.data.id)
+      .catch(reportTaskActionFailure('Could not restore task'));
   const handleDelete = () => {
     void openDeleteTask({
       projectId: task.data.projectId,
@@ -74,8 +81,10 @@ export const TaskRow = observer(function TaskRow({
       canPin={canPin}
       isArchived={isArchived}
       branchName={branchName}
-      onPin={() => void task.setPinned(true)}
-      onUnpin={() => void task.setPinned(false)}
+      onPin={() => void task.setPinned(true).catch(reportTaskActionFailure('Could not pin task'))}
+      onUnpin={() =>
+        void task.setPinned(false).catch(reportTaskActionFailure('Could not unpin task'))
+      }
       onRename={handleRename}
       onArchive={handleArchive}
       onRestore={handleRestore}

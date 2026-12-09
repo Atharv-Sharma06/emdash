@@ -9,6 +9,7 @@ import type { TaskViewStore } from '@core/features/projects/browser/stores/proje
 import { projectAvailabilityUiContribution as projectAvailabilityUi } from '@core/features/projects/contributions/browser/project-availability-ui';
 import { projectViewDef } from '@core/features/projects/contributions/views';
 import { deleteSelectedTasks } from '@core/features/tasks/api/browser/delete-selected-tasks';
+import { reportTaskActionFailures } from '@core/features/tasks/api/browser/report-task-action-failure';
 import type { TaskManagerStore } from '@core/features/tasks/api/browser/stores/task-manager';
 import {
   getTaskManagerStore,
@@ -141,9 +142,12 @@ const TasksSelectionBar = observer(function TasksSelectionBar({
 }) {
   if (taskView.count === 0) return null;
 
-  const bulkApply = (apply: (id: string) => void) => {
-    [...taskView.selectedIds].forEach(apply);
+  const bulkApply = (verb: 'archive' | 'restore', apply: (id: string) => Promise<void>) => {
+    const actions = [...taskView.selectedIds].map(apply);
     taskView.clear();
+    void reportTaskActionFailures(actions, (failed) =>
+      failed === 1 ? `Could not ${verb} task` : `Could not ${verb} ${failed} tasks`
+    );
   };
 
   return (
@@ -155,7 +159,7 @@ const TasksSelectionBar = observer(function TasksSelectionBar({
             variant="secondary"
             size="sm"
             aria-label="Archive"
-            onClick={() => bulkApply((id) => void taskManager.archiveTask(id))}
+            onClick={() => bulkApply('archive', (id) => taskManager.archiveTask(id))}
           >
             <Archive className="size-3.5" />
             Archive
@@ -165,7 +169,7 @@ const TasksSelectionBar = observer(function TasksSelectionBar({
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => bulkApply((id) => void taskManager.restoreTask(id))}
+            onClick={() => bulkApply('restore', (id) => taskManager.restoreTask(id))}
           >
             <RotateCcw className="size-3.5" />
             Restore

@@ -10,6 +10,7 @@ import {
 } from '@core/features/source-control/api/browser/git-action-handlers';
 import { getGitRepositoryStore } from '@core/features/source-control/api/browser/stores/source-control-selectors';
 import { getTaskGitCheckoutStore } from '@core/features/source-control/api/browser/stores/task-source-control-selectors';
+import { reportTaskActionFailure } from '@core/features/tasks/api/browser/report-task-action-failure';
 import {
   getRegisteredTaskData,
   getTaskManagerStore,
@@ -303,7 +304,12 @@ const taskScopeImplementation = {
     execute: () => {
       const task = getRegisteredTaskData(params.projectId, params.taskId);
       const taskStore = getTaskStore(params.projectId, params.taskId);
-      if (task && taskStore) void taskStore.setPinned(!task.isPinned);
+      if (!task || !taskStore) return;
+      void taskStore
+        .setPinned(!task.isPinned)
+        .catch(
+          reportTaskActionFailure(task.isPinned ? 'Could not unpin task' : 'Could not pin task')
+        );
     },
   }),
   'task.archive': (params) => ({
@@ -320,7 +326,7 @@ const taskScopeImplementation = {
     execute: () => {
       void getTaskManagerStore(params.projectId)
         ?.archiveTask(params.taskId)
-        .catch(() => toast.error('Could not archive task'));
+        .catch(reportTaskActionFailure('Could not archive task'));
     },
   }),
   'task.convertAutomation': (params) => ({
