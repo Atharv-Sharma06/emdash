@@ -1,4 +1,4 @@
-import { computed, makeObservable, observable, reaction, runInAction, when } from 'mobx';
+import { action, computed, makeObservable, observable, reaction, runInAction, when } from 'mobx';
 import { type PrStore } from '@core/features/source-control/api/browser/stores/pr-store';
 import { type GitCheckoutStore } from '../../stores/git-checkout-store';
 
@@ -27,6 +27,14 @@ export class ChangesViewStore {
   unstagedSelection = observable.set<string>();
   stagedSelection = observable.set<string>();
 
+  /**
+   * The commit draft lives here rather than in CommitCard: auto-staging moves
+   * every change into the Staged section, which unmounts the Changed card
+   * mid-commit, so a failed commit must still find the typed message.
+   */
+  commitMessage = '';
+  commitDescription = '';
+
   private _disposeReactions: Array<() => void> = [];
   private _suppressAutoExpand = new Set<keyof ExpandedSections>();
 
@@ -36,9 +44,13 @@ export class ChangesViewStore {
     private readonly sections: ExpandedSectionsPersistence
   ) {
     makeObservable(this, {
+      commitMessage: observable,
+      commitDescription: observable,
       expandedSections: computed,
       unstagedSelectionState: computed,
       stagedSelectionState: computed,
+      setCommitDraft: action,
+      clearCommitDraft: action,
     });
 
     // Prune stale paths from selections whenever the file lists change.
@@ -238,6 +250,16 @@ export class ChangesViewStore {
     if (!this.expandedSections[section]) {
       this.setSections({ ...this.expandedSections, [section]: true });
     }
+  }
+
+  setCommitDraft(draft: { message?: string; description?: string }): void {
+    if (draft.message !== undefined) this.commitMessage = draft.message;
+    if (draft.description !== undefined) this.commitDescription = draft.description;
+  }
+
+  clearCommitDraft(): void {
+    this.commitMessage = '';
+    this.commitDescription = '';
   }
 
   suppressNextAutoExpand(section: keyof ExpandedSections): void {

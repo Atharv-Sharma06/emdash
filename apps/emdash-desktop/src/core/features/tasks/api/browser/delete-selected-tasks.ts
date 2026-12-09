@@ -25,10 +25,14 @@ export async function deleteSelectedTasks(projectId: string): Promise<void> {
   if (!outcome.success) return;
 
   const { deleteWorktree, deleteBranch, deleteConversations } = outcome.data;
-  await taskManager.deleteTasks([...taskView.selectedIds], {
-    deleteWorktree,
-    deleteBranch,
-    deleteConversations,
-  });
+  // Delete exactly what the modal listed, even if the selection changed while it was open.
+  await taskManager.deleteTasks(
+    selectedTasks.map((task) => task.taskId),
+    {
+      deleteWorktree,
+      deleteBranch,
+      deleteConversations,
+    }
+  );
   taskView.clear();
 }

@@ -345,7 +345,11 @@ export class PrStore {
     if (prNumber) {
       await this.gitRepositoryStore.fetchPrForReview({
         prNumber,
-        ...(pr.provider === 'gitlab' ? { sourceRef: prHeadRef(prNumber, pr.provider) } : {}),
+        // An unknown source ('' head repository) has no fork remote to add; read the
+        // forge's PR head ref from the base remote instead.
+        ...(pr.provider === 'gitlab' || !pr.headRepositoryUrl
+          ? { sourceRef: prHeadRef(prNumber, pr.provider) }
+          : {}),
         headRefName: pr.headRefName,
         headRepositoryUrl: pr.headRepositoryUrl,
         localBranch: pr.headRefName,

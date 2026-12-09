@@ -163,8 +163,20 @@ export async function createDevServerBridge(
       },
       { scope }
     );
-    await whenReady(member.states.list, { scope });
-    await whenReady(scriptMember.states.list, { scope });
+    // whenReady also resolves on 'error', and a replica whose initial snapshot failed never
+    // re-attaches by itself: reject so the caller disposes this scope and retries the attach.
+    const terminalsReady = await whenReady(member.states.list, { scope });
+    if (terminalsReady.status === 'error') {
+      throw new Error('dev-server-bridge: terminals devServers snapshot failed', {
+        cause: terminalsReady.error,
+      });
+    }
+    const scriptsReady = await whenReady(scriptMember.states.list, { scope });
+    if (scriptsReady.status === 'error') {
+      throw new Error('dev-server-bridge: scripts devServers snapshot failed', {
+        cause: scriptsReady.error,
+      });
+    }
     await syncChain;
   } catch (error) {
     unregisterStopHandler();

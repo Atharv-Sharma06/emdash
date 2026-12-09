@@ -46,8 +46,9 @@ export function parseGitRemoteUrl(remoteUrl: string): ParsedGitRemote | null {
   if (value.startsWith('http://') || value.startsWith('https://')) {
     try {
       const parsed = new URL(value);
-      if (!parsed.host) return null;
-      return toRemote(parsed.host, parsed.pathname);
+      // Drop the port, like the ssh branches: hosts are matched against the instance hostname.
+      if (!parsed.hostname) return null;
+      return toRemote(parsed.hostname, parsed.pathname);
     } catch {
       return null;
     }

@@ -264,3 +264,39 @@ describe('ChangesViewStore expansion persistence', () => {
     expect(store.expandedSections.staged).toBe(true);
   });
 });
+
+describe('ChangesViewStore commit draft', () => {
+  it('keeps the commit draft when auto-staging collapses both sections', () => {
+    const { git, store } = createStore();
+
+    runInAction(() =>
+      git.setStatus({ unstaged: [change('src/a.ts'), change('src/b.ts')], staged: [] })
+    );
+    store.setCommitDraft({ message: 'feat: x', description: 'body' });
+
+    // The Changed section's commit card auto-stages everything before it commits.
+    store.suppressNextAutoExpand('staged');
+    runInAction(() =>
+      git.setStatus({ unstaged: [], staged: [change('src/a.ts'), change('src/b.ts')] })
+    );
+
+    // Both section bodies unmount, taking the card that showed the draft with them.
+    expect(store.expandedSections.unstaged).toBe(false);
+    expect(store.expandedSections.staged).toBe(false);
+    expect(store.commitMessage).toBe('feat: x');
+    expect(store.commitDescription).toBe('body');
+  });
+
+  it('updates draft fields independently and clears both', () => {
+    const { store } = createStore();
+
+    store.setCommitDraft({ message: 'fix: y' });
+    store.setCommitDraft({ description: 'details' });
+    expect(store.commitMessage).toBe('fix: y');
+    expect(store.commitDescription).toBe('details');
+
+    store.clearCommitDraft();
+    expect(store.commitMessage).toBe('');
+    expect(store.commitDescription).toBe('');
+  });
+});

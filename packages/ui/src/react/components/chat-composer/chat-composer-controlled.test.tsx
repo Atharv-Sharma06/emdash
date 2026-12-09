@@ -1,13 +1,13 @@
 /**
  * @vitest-environment jsdom
  */
-import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PromptEditorModel } from '../prompt-editor/prompt-editor-model';
 import type { PromptEditorRef } from '../prompt-editor/types';
-import { ChatComposer } from './index';
+import { ChatComposer, type ComposerAttachment } from './index';
 
 afterEach(() => {
   cleanup();
@@ -86,5 +86,75 @@ describe('ChatComposer controlled value', () => {
     result.rerender(<ControlledPortalComposer slot={secondSlot} editorRef={editorRef} />);
 
     await waitFor(() => expect(editorRef.current?.getText()).toBe('retained across navigation'));
+  });
+});
+
+describe('ChatComposer Enter submit', () => {
+  // No previewUrl: the unmount cleanup would otherwise call URL.revokeObjectURL, which jsdom lacks.
+  const imageAttachment: ComposerAttachment = {
+    id: 'a',
+    name: 'shot.png',
+    kind: 'image',
+    mimeType: 'image/png',
+  };
+
+  it('sends an image-only prompt on Enter', async () => {
+    const editorRef = { current: null } as RefObject<PromptEditorRef | null>;
+    const onSubmit = vi.fn();
+    const { getByTestId } = render(
+      <ChatComposer editorApiRef={editorRef} onSubmit={onSubmit} attachments={[imageAttachment]} />
+    );
+    await waitFor(() => expect(editorRef.current).not.toBeNull());
+
+    fireEvent.keyDown(getByTestId('prompt-editor'), { key: 'Enter' });
+
+    expect(onSubmit).toHaveBeenCalledOnce();
+    expect(onSubmit).toHaveBeenCalledWith('');
+  });
+
+  it('queues an image-only prompt on Enter while the agent is working', async () => {
+    const editorRef = { current: null } as RefObject<PromptEditorRef | null>;
+    const onSubmit = vi.fn();
+    const onSubmitWhileWorking = vi.fn();
+    const { getByTestId } = render(
+      <ChatComposer
+        editorApiRef={editorRef}
+        isWorking
+        onSubmit={onSubmit}
+        onSubmitWhileWorking={onSubmitWhileWorking}
+        attachments={[imageAttachment]}
+      />
+    );
+    await waitFor(() => expect(editorRef.current).not.toBeNull());
+
+    fireEvent.keyDown(getByTestId('prompt-editor'), { key: 'Enter' });
+
+    expect(onSubmitWhileWorking).toHaveBeenCalledOnce();
+    expect(onSubmitWhileWorking).toHaveBeenCalledWith('');
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('ignores Enter on an empty editor without attachments', async () => {
+    const editorRef = { current: null } as RefObject<PromptEditorRef | null>;
+    const onSubmit = vi.fn();
+    const onSubmitWhileWorking = vi.fn();
+    const { getByTestId, rerender } = render(
+      <ChatComposer editorApiRef={editorRef} onSubmit={onSubmit} />
+    );
+    await waitFor(() => expect(editorRef.current).not.toBeNull());
+    fireEvent.keyDown(getByTestId('prompt-editor'), { key: 'Enter' });
+
+    rerender(
+      <ChatComposer
+        editorApiRef={editorRef}
+        isWorking
+        onSubmit={onSubmit}
+        onSubmitWhileWorking={onSubmitWhileWorking}
+      />
+    );
+    fireEvent.keyDown(getByTestId('prompt-editor'), { key: 'Enter' });
+
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onSubmitWhileWorking).not.toHaveBeenCalled();
   });
 });

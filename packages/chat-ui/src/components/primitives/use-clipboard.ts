@@ -21,6 +21,13 @@ export type ClipboardState = {
   copy: (text: string) => void;
 };
 
+/**
+ * writeText rejects when the document is not focused or clipboard permission is denied.
+ * The button simply stays in its "Copy" state; handling the rejection keeps it from
+ * surfacing as an unhandled promise rejection.
+ */
+function onCopyFailed(): void {}
+
 export function createClipboard(resetMs = 1500): ClipboardState {
   const [copied, setCopied] = createSignal(false);
   let resetTimer: ReturnType<typeof setTimeout> | undefined;
@@ -33,7 +40,7 @@ export function createClipboard(resetMs = 1500): ClipboardState {
         setCopied(false);
         resetTimer = undefined;
       }, resetMs);
-    });
+    }, onCopyFailed);
   };
 
   onCleanup(() => {

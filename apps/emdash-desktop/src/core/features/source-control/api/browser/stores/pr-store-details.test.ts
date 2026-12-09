@@ -281,6 +281,37 @@ describe('PrStore missing review commits', () => {
     }
   );
 
+  it('recovers GitHub file diffs from an unknown source through the base PR ref', async () => {
+    const h = harness();
+    const pr = {
+      ...h.pr,
+      provider: 'github',
+      headRepositoryUrl: '',
+      baseRefOid: 'base',
+      headRefOid: 'head',
+      headRefName: 'main',
+      changedFiles: 1,
+    } as PullRequest;
+    const files = [{ path: 'review.txt', status: 'modified' }];
+    const getChangedFiles = vi
+      .fn()
+      .mockResolvedValueOnce({ success: false, error: { type: 'missing-commit' } })
+      .mockResolvedValueOnce({ success: true, data: { files } });
+    mocks.sourceClient.mockResolvedValue({ checkout: { getChangedFiles } });
+    const resource = h.store.getFiles(pr);
+    await resource.load();
+    expect(h.gitRepository.fetchPrForReview).toHaveBeenCalledWith({
+      prNumber: 42,
+      sourceRef: 'refs/pull/42/head',
+      headRefName: 'main',
+      headRepositoryUrl: '',
+      localBranch: 'main',
+      isFork: true,
+      configuredRemote: 'target',
+    });
+    expect(resource.data).toEqual(files);
+  });
+
   it('does not fetch a request ref when the diff is already available', async () => {
     const h = harness();
     const files = [{ path: 'review.txt', status: 'modified' }];

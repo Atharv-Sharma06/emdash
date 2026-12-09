@@ -113,9 +113,12 @@ function ResolvedImage({
 // ── Code blocks ───────────────────────────────────────────────────────────────
 
 function getCodeBlock(children: React.ReactNode, className?: string) {
-  const language = /language-(\w+)/.exec(className || '')?.[1] ?? '';
-  const isBlock = className?.includes('language-') ?? false;
-  const code = String(children).replace(/\n$/, '');
+  const language = /language-(\S+)/.exec(className || '')?.[1] ?? '';
+  const raw = String(children);
+  // Fenced code always reaches the renderer with a trailing newline (mdast-util-to-hast adds
+  // one), even without an info string; inline code never contains a newline.
+  const isBlock = (className?.includes('language-') ?? false) || raw.endsWith('\n');
+  const code = raw.replace(/\n$/, '');
   return { code, isBlock, language };
 }
 

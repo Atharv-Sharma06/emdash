@@ -29,9 +29,13 @@ describe('mapApiError', () => {
     });
   });
 
-  it('maps 403 with a rate-limit reset to rate_limited', () => {
+  it('maps 403 with exhausted primary rate limit to rate_limited', () => {
     expect(
-      mapApiError(httpError(403, { 'x-ratelimit-reset': '100' }), 'fallback', 'github.com')
+      mapApiError(
+        httpError(403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '100' }),
+        'fallback',
+        'github.com'
+      )
     ).toEqual({
       type: 'rate_limited',
       host: 'github.com',
@@ -40,10 +44,33 @@ describe('mapApiError', () => {
     });
   });
 
-  it('maps 403 with an SSO header to sso_required', () => {
+  it('maps 403 secondary rate limit with remaining quota to rate_limited', () => {
+    const error = Object.assign(new Error('You have exceeded a secondary rate limit'), {
+      status: 403,
+      response: {
+        headers: {
+          'x-ratelimit-remaining': '4000',
+          'x-ratelimit-reset': '1800000000',
+          'retry-after': '60',
+        },
+      },
+    });
+    expect(mapApiError(error, 'fallback', 'github.com')).toEqual({
+      type: 'rate_limited',
+      host: 'github.com',
+      message: 'You have exceeded a secondary rate limit',
+      resetAt: new Date(1_800_000_000_000).toISOString(),
+    });
+  });
+
+  it('maps 403 with an SSO header to sso_required even with rate-limit headers', () => {
     expect(
       mapApiError(
-        httpError(403, { 'x-github-sso': 'required; url=https://github.com/orgs/acme/sso' }),
+        httpError(403, {
+          'x-github-sso': 'required; url=https://github.com/orgs/acme/sso',
+          'x-ratelimit-remaining': '4987',
+          'x-ratelimit-reset': '1800000000',
+        }),
         'fallback',
         'github.com'
       )
@@ -53,6 +80,20 @@ describe('mapApiError', () => {
       host: 'github.com',
       message: 'HTTP 403',
       ssoUrl: 'https://github.com/orgs/acme/sso',
+    });
+  });
+
+  it('maps a permission 403 with remaining rate-limit quota to forbidden', () => {
+    expect(
+      mapApiError(
+        httpError(403, { 'x-ratelimit-remaining': '4987', 'x-ratelimit-reset': '1800000000' }),
+        'fallback',
+        'github.com'
+      )
+    ).toEqual({
+      type: 'forbidden',
+      host: 'github.com',
+      message: 'HTTP 403',
     });
   });
 

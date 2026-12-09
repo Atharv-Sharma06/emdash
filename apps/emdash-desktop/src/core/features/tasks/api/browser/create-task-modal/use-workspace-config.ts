@@ -19,7 +19,7 @@ import {
   type BranchSelectionInitial,
   type BranchSelectionState,
 } from '../../../browser/create-task-modal/use-branch-selection';
-import { type ProjectWorkspaceOption } from './project-workspace-options';
+import { findBranchConflict, type ProjectWorkspaceOption } from './project-workspace-options';
 import { useProjectWorkspaceOptions } from './use-project-workspace-options';
 
 // ---------------------------------------------------------------------------
@@ -82,15 +82,6 @@ export type WorkspaceConfigState = {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-/**
- * Strips a leading "remote/" prefix from a branch name, normalizing legacy rows
- * where the remote name was included (e.g. "origin/main" → "main").
- */
-function stripRemotePrefix(name: string): string {
-  const slash = name.indexOf('/');
-  return slash !== -1 ? name.slice(slash + 1) : name;
-}
 
 function defaultPresetForMode(mode: WorkspaceMode, hasPR: boolean): WorkspacePresetId {
   switch (mode) {
@@ -349,18 +340,14 @@ export function useWorkspaceConfig(opts: {
     if (presetId !== 'new-worktree' || branchSelection.createBranchAndWorktree) return null;
     const selectedName = branchSelection.selectedBranch?.branch;
     if (!selectedName) return null;
-
-    return (
-      workspaceOptions.find((ws) => {
-        if (ws.kind === 'repository' || ws.disabledReason) return false;
-        const effective = ws.branchName;
-        if (!effective) return false;
-        // Normalize away a possible "remote/" prefix (e.g. "origin/main" → "main")
-        // that may appear in legacy workspace rows.
-        return effective === selectedName || stripRemotePrefix(effective) === selectedName;
-      }) ?? null
+    const remotes = projectId ? (getGitRepositoryStore(projectId)?.remotes ?? []) : [];
+    return findBranchConflict(
+      workspaceOptions,
+      selectedName,
+      remotes.map((remote) => remote.name)
     );
   }, [
+    projectId,
     presetId,
     branchSelection.createBranchAndWorktree,
     branchSelection.selectedBranch,

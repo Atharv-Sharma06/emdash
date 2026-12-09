@@ -79,24 +79,34 @@ export function mapApiError(
     };
   }
   if (status === 403) {
-    const resetAt = readHeader(error, 'x-ratelimit-reset');
-    if (resetAt) {
-      const resetTimestamp = Number(resetAt);
+    const ssoUrl = readHeader(error, 'x-github-sso')?.match(/url=([^;,\s]+)/)?.[1];
+    if (ssoUrl) return { type: 'sso_required', integrationId, host, message, ssoUrl };
+    // GitHub sends x-ratelimit-* headers on every REST response, so only an
+    // exhausted quota or a secondary-limit signal marks a 403 as rate limiting.
+    if (isRateLimited403(error, message)) {
+      const resetTimestamp = Number(readHeader(error, 'x-ratelimit-reset'));
       return {
         type: 'rate_limited',
         host,
         message,
-        resetAt: Number.isFinite(resetTimestamp)
-          ? new Date(resetTimestamp * 1_000).toISOString()
-          : undefined,
+        resetAt:
+          Number.isFinite(resetTimestamp) && resetTimestamp > 0
+            ? new Date(resetTimestamp * 1_000).toISOString()
+            : undefined,
       };
     }
-    const ssoUrl = readHeader(error, 'x-github-sso')?.match(/url=([^;,\s]+)/)?.[1];
-    if (ssoUrl) return { type: 'sso_required', integrationId, host, message, ssoUrl };
     return { type: 'forbidden', host, message };
   }
   if (isNetworkError(error)) return { type: 'host_unreachable', host, reason: message };
   return { type: operationType, message: message || fallback };
+}
+
+function isRateLimited403(error: unknown, message: string): boolean {
+  return (
+    readHeader(error, 'x-ratelimit-remaining') === '0' ||
+    readHeader(error, 'retry-after') !== undefined ||
+    /secondary rate limit|rate limit exceeded|abuse detection/i.test(message)
+  );
 }
 
 function readStatus(error: unknown): number | undefined {

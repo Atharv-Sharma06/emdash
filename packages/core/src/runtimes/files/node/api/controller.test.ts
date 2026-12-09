@@ -195,6 +195,62 @@ describe('createFilesController', () => {
     }
   });
 
+  it('keeps an existing UTF-8 BOM when saving text content', async () => {
+    const root = await makeRoot();
+    const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+    const withBom = path.join(root, 'bom.cs');
+    const alreadyPrefixed = path.join(root, 'prefixed.cs');
+    const withoutBom = path.join(root, 'plain.cs');
+    const rawWrite = path.join(root, 'raw.cs');
+    await writeFile(withBom, Buffer.concat([bom, Buffer.from('a\r\n')]));
+    await writeFile(alreadyPrefixed, Buffer.concat([bom, Buffer.from('a\n')]));
+    await writeFile(withoutBom, 'a\n');
+    await writeFile(rawWrite, Buffer.concat([bom, Buffer.from('a\n')]));
+    const runtime = new FilesRuntime({ watcher: new ManualWatcher(), idleTtlMs: 10_000 });
+    const connection = makeClient(runtime);
+    const save = async (file: string, content: string) => {
+      const key = { path: runtimeRoot(file) };
+      const before = await connection.api.content.state(key, 'content').snapshot();
+      if (before.data.kind !== 'text') throw new Error('Expected text content');
+      return {
+        before: before.data.content,
+        result: await connection.api.content.mutate('write', {
+          key,
+          input: { content, precondition: { kind: 'etag', etag: before.data.etag } },
+        }),
+      };
+    };
+
+    try {
+      const saved = await save(withBom, 'b\r\n');
+      expect(saved.before).toBe('a\r\n');
+      expect(saved.result).toMatchObject({ success: true });
+      expect([...(await readFile(withBom))]).toEqual([...bom, ...Buffer.from('b\r\n')]);
+
+      await expect(
+        save(alreadyPrefixed, `${String.fromCodePoint(0xfeff)}b\n`)
+      ).resolves.toMatchObject({
+        result: { success: true },
+      });
+      expect([...(await readFile(alreadyPrefixed))]).toEqual([...bom, ...Buffer.from('b\n')]);
+
+      await expect(save(withoutBom, 'b\n')).resolves.toMatchObject({ result: { success: true } });
+      expect([...(await readFile(withoutBom))]).toEqual([...Buffer.from('b\n')]);
+
+      await expect(
+        connection.api.fs.writeFile({
+          path: runtimeRoot(rawWrite),
+          content: 'b\n',
+          precondition: { kind: 'overwrite' },
+        })
+      ).resolves.toMatchObject({ success: true });
+      expect([...(await readFile(rawWrite))]).toEqual([...Buffer.from('b\n')]);
+    } finally {
+      connection.dispose();
+      await runtime.dispose();
+    }
+  });
+
   it('reads an outside-parent symlink and deletes only the link itself', async () => {
     const root = await makeRoot();
     const outside = await makeRoot();

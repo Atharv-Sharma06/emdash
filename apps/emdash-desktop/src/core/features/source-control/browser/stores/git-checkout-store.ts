@@ -649,8 +649,15 @@ async function addUntrackedLineCounts(
         options: { maxBytes: MAX_UNTRACKED_STAT_BYTES },
       });
       if (result.success && !result.data.truncated) {
-        change.additions = result.data.content.split('\n').length - 1;
+        change.additions = countTextLines(result.data.content);
       }
     })
   );
+}
+
+/** Counts lines like `git diff --numstat`: an unterminated final line still counts. */
+function countTextLines(content: string): number {
+  if (content.length === 0) return 0;
+  const newlines = content.split('\n').length - 1;
+  return content.endsWith('\n') ? newlines : newlines + 1;
 }

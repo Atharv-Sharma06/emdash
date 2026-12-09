@@ -977,6 +977,8 @@ export function ChatComposer({
             onInputChange?.(text);
           }}
           onSubmit={shouldHandleSubmitAttempt ? handleSubmit : undefined}
+          // Let Enter reach handleSubmit for image-only prompts; it keeps its own empty guard.
+          allowEmptySubmit={imageAttachments.length > 0}
           clearOnSubmit={model ? false : undefined}
           onMentionInsert={onMentionInsert}
           mentionProvider={mentionProvider}

@@ -47,6 +47,8 @@ export function computeMergeUiState(pr: PullRequest): MergeUiState {
   }
   switch (pr.mergeStateStatus) {
     case 'CLEAN':
+    // GitHub Enterprise reports HAS_HOOKS for mergeable PRs whose repo has pre-receive hooks.
+    case 'HAS_HOOKS':
       return {
         kind: 'ready',
         severity: 'success',
@@ -82,15 +84,6 @@ export function computeMergeUiState(pr: PullRequest): MergeUiState {
         severity: 'error',
         title: 'Merging is blocked',
         detail: 'Required reviews, checks, or branch rules are not satisfied.',
-        canMerge: false,
-        canBypassRequirements: canBypass,
-      };
-    case 'HAS_HOOKS':
-      return {
-        kind: 'blocked',
-        severity: 'error',
-        title: 'Merging is blocked',
-        detail: 'Required checks are not satisfied.',
         canMerge: false,
         canBypassRequirements: canBypass,
       };

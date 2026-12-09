@@ -785,8 +785,12 @@ export class GitHubPullRequestClient implements PullRequestClient {
       parseRepositoryRef(node.baseRepository?.url ?? '') ?? parseRepositoryRef(repositoryUrl);
     const baseRepositoryUrl = baseRepository?.repositoryUrl ?? repositoryUrl;
     const repositoryHost = baseRepository?.host ?? 'unknown';
-    const headRepositoryUrl =
-      parseRepositoryRef(node.headRepository?.url ?? '')?.repositoryUrl ?? repositoryUrl;
+    // GitHub returns `headRepository: null` for a deleted or unreadable fork. Like the
+    // GitLab adapter, map that to '' (unknown source) rather than the base repository,
+    // so the PR is never treated as a same-repo PR.
+    const headRepositoryUrl = node.headRepository
+      ? (parseRepositoryRef(node.headRepository.url)?.repositoryUrl ?? repositoryUrl)
+      : '';
     return {
       url: node.url,
       provider: 'github',

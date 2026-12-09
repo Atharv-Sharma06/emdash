@@ -10,7 +10,7 @@ import { flattenBlockHeadings } from '@core/markdown/parse';
 import { defineUnit } from '@core/units';
 import { pxTokens } from '@styles/px-tokens';
 import { assignInlineVars } from '@vanilla-extract/dynamic';
-import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
+import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
 import type { ChatThinking } from '@/model';
 import { thinkingCardVars, thinkingRoot, type ThinkingStyleVars } from './thinking.css';
 import { sx } from '@styles/sprinkles.css';
@@ -39,19 +39,18 @@ function ThinkingHeader(props: { item: ChatThinking; expanded: boolean; headerH:
   const startElapsed = Math.floor((Date.now() - props.item.startedAt) / 1000);
   const [elapsed, setElapsed] = createSignal(startElapsed);
 
-  let timer: ReturnType<typeof setInterval> | undefined;
+  // `props.item` is re-delivered whenever the units view churns (e.g. every session
+  // update), so gate the timer on the boolean alone: one interval per thinking span.
+  const isThinking = createMemo(() => props.item.status === 'thinking');
 
   createEffect(() => {
-    if (props.item.status === 'thinking') {
-      timer = setInterval(() => {
-        setElapsed(Math.floor((Date.now() - props.item.startedAt) / 1000));
-      }, 1000);
-    } else {
-      clearInterval(timer);
-      timer = undefined;
-    }
+    if (!isThinking()) return;
+    const tick = () =>
+      setElapsed(Math.floor((Date.now() - untrack(() => props.item.startedAt)) / 1000));
+    tick();
+    const timer = setInterval(tick, 1000);
+    onCleanup(() => clearInterval(timer));
   });
-  onCleanup(() => clearInterval(timer));
 
   const label = () => {
     if (props.item.status === 'thinking') {

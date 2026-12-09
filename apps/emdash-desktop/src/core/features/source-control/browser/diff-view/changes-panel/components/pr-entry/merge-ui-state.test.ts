@@ -92,7 +92,7 @@ describe('deriveMergeCheckState', () => {
 });
 
 describe('computeMergeUiState', () => {
-  it.each(['BLOCKED', 'BEHIND', 'HAS_HOOKS', 'UNSTABLE'] satisfies MergeStateStatus[])(
+  it.each(['BLOCKED', 'BEHIND', 'UNSTABLE'] satisfies MergeStateStatus[])(
     'allows bypassing requirements when merge state is %s',
     (mergeStateStatus) => {
       expect(computeMergeUiState(makePr({ mergeStateStatus }))).toMatchObject({
@@ -102,12 +102,17 @@ describe('computeMergeUiState', () => {
     }
   );
 
-  it('keeps clean pull requests on the normal merge path', () => {
-    expect(computeMergeUiState(makePr({ mergeStateStatus: 'CLEAN' }))).toMatchObject({
-      canMerge: true,
-      canBypassRequirements: false,
-    });
-  });
+  it.each(['CLEAN', 'HAS_HOOKS'] satisfies MergeStateStatus[])(
+    'keeps mergeable pull requests with merge state %s on the normal merge path',
+    (mergeStateStatus) => {
+      expect(computeMergeUiState(makePr({ mergeStateStatus }))).toMatchObject({
+        kind: 'ready',
+        severity: 'success',
+        canMerge: true,
+        canBypassRequirements: false,
+      });
+    }
+  );
 
   it.each(['DIRTY', 'UNKNOWN'] satisfies MergeStateStatus[])(
     'does not offer bypass for non-requirement merge state %s',
@@ -249,6 +254,14 @@ describe('MergeFooter', () => {
     expect(getMergeButton()?.textContent).toContain('Bypass rules and merge');
     expect(container.textContent).not.toContain('Merging is blocked');
     expect(container.textContent).toContain('Bypass requirements enabled');
+  });
+
+  it('enables the normal merge action when pre-receive hooks are configured', () => {
+    renderFooter(computeMergeUiState(makePr({ mergeStateStatus: 'HAS_HOOKS' })));
+
+    expect(getMergeButton()?.disabled).toBe(false);
+    expect(container.textContent).not.toContain('Merging is blocked');
+    expect(container.textContent).not.toContain('bypass rules');
   });
 
   it('keeps the merge action disabled for conflicts', () => {

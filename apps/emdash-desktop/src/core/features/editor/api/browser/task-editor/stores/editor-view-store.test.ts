@@ -157,3 +157,38 @@ describe('EditorViewStore file reveal', () => {
     });
   });
 });
+
+describe('EditorViewStore conflict prompt', () => {
+  function createStore() {
+    return new EditorViewStore(
+      { groups: [] } as unknown as PaneLayoutStore,
+      'project-1',
+      'workspace-1',
+      mementoHandle({ version: '1', expandedPaths: [] })
+    );
+  }
+
+  it('lets only one pane claim a pending conflict dialog', () => {
+    const store = createStore();
+    expect(store.claimConflictPrompt()).toBeNull();
+
+    store.pendingConflictPath = '/repo/a.ts';
+    expect(store.claimConflictPrompt()).toBe('/repo/a.ts');
+    // A second pane's provider sees the same pending conflict and must not stack a dialog.
+    expect(store.claimConflictPrompt()).toBeNull();
+  });
+
+  it('allows a new dialog once the conflict resolves or the dialog is released', async () => {
+    const store = createStore();
+    store.pendingConflictPath = '/repo/a.ts';
+    expect(store.claimConflictPrompt()).toBe('/repo/a.ts');
+
+    store.releaseConflictPrompt('/repo/a.ts');
+    expect(store.claimConflictPrompt()).toBe('/repo/a.ts');
+
+    await store.resolveConflict(true);
+    expect(store.pendingConflictPath).toBeNull();
+    store.pendingConflictPath = '/repo/a.ts';
+    expect(store.claimConflictPrompt()).toBe('/repo/a.ts');
+  });
+});

@@ -39,10 +39,7 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
   const diffView = taskView.diffView;
   const changesView = diffView?.changesView ?? null;
   const hasPRs = changesView?.expandedSections.pullRequests ?? false;
-  const [commitMessage, setCommitMessage] = useState('');
-  const [description, setDescription] = useState('');
   const [phase, setPhase] = useState<CommitPhase>('idle');
-  const fullMessage = description ? `${commitMessage}\n\n${description}` : commitMessage;
   const isInFlight = phase !== 'idle';
 
   const openCreatePrModal = useOpenModal('createPrModal');
@@ -51,6 +48,10 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
 
   if (!diffView || !changesView) return null;
 
+  // The draft lives in the task-scoped store so it survives this card unmounting
+  // when auto-staging moves every change into the Staged section.
+  const { commitMessage, commitDescription: description } = changesView;
+  const fullMessage = description ? `${commitMessage}\n\n${description}` : commitMessage;
   const branchName = getTaskGitCheckoutStore(projectId, taskId)?.branchName;
   const hasOpenPr = taskView.prStore?.pullRequests.some((p) => p.status === 'open') ?? false;
   const canCreatePr =
@@ -71,17 +72,23 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
     return true;
   };
 
+  const handleCommitFailure = (error: unknown) => {
+    toast.error(`Failed to commit changes: ${formatErrorType(error)} `);
+    setPhase('idle');
+    // Auto-staging already moved every change into the collapsed Staged
+    // section; open it so its commit card shows the kept draft.
+    if (autoStage) changesView.setExpanded((prev) => ({ ...prev, staged: true }));
+  };
+
   const doCommit = async () => {
     setPhase('committing');
     if (!(await stageAllIfNeeded())) return;
     const result = await git.commit(fullMessage);
     if (!result.success) {
-      toast.error(`Failed to commit changes: ${formatErrorType(result.error)} `);
-      setPhase('idle');
+      handleCommitFailure(result.error);
       return;
     }
-    setCommitMessage('');
-    setDescription('');
+    changesView.clearCommitDraft();
     if (!autoStage) {
       changesView.setExpanded({ unstaged: true, staged: false, pullRequests: hasPRs });
     }
@@ -94,12 +101,10 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
     if (!(await stageAllIfNeeded())) return;
     const commitResult = await git.commit(fullMessage);
     if (!commitResult.success) {
-      toast.error(`Failed to commit changes: ${formatErrorType(commitResult.error)} `);
-      setPhase('idle');
+      handleCommitFailure(commitResult.error);
       return;
     }
-    setCommitMessage('');
-    setDescription('');
+    changesView.clearCommitDraft();
     if (!autoStage) {
       changesView.setExpanded({ unstaged: true, staged: false, pullRequests: hasPRs });
     }
@@ -121,12 +126,10 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
     if (!(await stageAllIfNeeded())) return;
     const commitResult = await git.commit(fullMessage);
     if (!commitResult.success) {
-      toast.error(`Failed to commit changes: ${formatErrorType(commitResult.error)} `);
-      setPhase('idle');
+      handleCommitFailure(commitResult.error);
       return;
     }
-    setCommitMessage('');
-    setDescription('');
+    changesView.clearCommitDraft();
     if (!autoStage) {
       changesView.setExpanded({ unstaged: true, staged: false, pullRequests: hasPRs });
     }
@@ -176,14 +179,14 @@ export const CommitCard = observer(function CommitCard({ autoStage = false }: Co
         placeholder="Commit message"
         className="w-full bg-background"
         value={commitMessage}
-        onChange={(e) => setCommitMessage(e.target.value)}
+        onChange={(e) => changesView.setCommitDraft({ message: e.target.value })}
         disabled={isInFlight}
       />
       <Textarea
         placeholder="Description"
         className="w-full bg-background"
         value={description}
-        onChange={(e) => setDescription(e.target.value)}
+        onChange={(e) => changesView.setCommitDraft({ description: e.target.value })}
         disabled={isInFlight}
       />
       {phase === 'idle' && (

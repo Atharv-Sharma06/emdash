@@ -103,12 +103,14 @@ describe('ConversationSyncService', () => {
   let wire: TestWire<typeof conversationsContract>;
   let service: ConversationSyncService;
   let hostReachable: boolean;
+  let recordsAttachFails: boolean;
   let acpClient: unknown;
   let patchConfig: ReturnType<typeof vi.fn<() => never>>;
 
   beforeEach(async () => {
     fixture = await openFixture('empty');
     hostRecords = cell<ConversationRecords>({}, { name: 'test-conversation-records' });
+    recordsAttachFails = false;
     recordsHost = expose(conversationsContract.records, { list: () => hostRecords });
     const unused = () => {
       throw new Error('not exercised by the sync service');
@@ -135,7 +137,13 @@ describe('ConversationSyncService', () => {
     const broker = {
       client: async () =>
         hostReachable
-          ? { success: true, data: { conversations: wire.client, acp: acpClient } }
+          ? {
+              success: true,
+              data: {
+                conversations: recordsAttachFails ? failingRecordsClient() : wire.client,
+                acp: acpClient,
+              },
+            }
           : { success: false, error: { type: 'host-unavailable' } },
     } as unknown as RuntimeBroker;
     service = new ConversationSyncService({ db: fixture.db, runtimes: broker });
@@ -148,6 +156,21 @@ describe('ConversationSyncService', () => {
     await getProviderSettingsService(fixture.db).dispose();
     fixture.close();
   });
+
+  /** A conversations client whose `records` model rejects its initial snapshot. */
+  function failingRecordsClient() {
+    const records = wire.client.records;
+    return {
+      ...wire.client,
+      records: {
+        ...records,
+        state: (...args: Parameters<typeof records.state>) => ({
+          ...records.state(...args),
+          snapshot: () => Promise.reject(new Error('records model unavailable')),
+        }),
+      },
+    };
+  }
 
   function registry() {
     return createConversationRegistry(fixture.db);
@@ -323,5 +346,33 @@ describe('ConversationSyncService', () => {
     const cached = registry().getLive('conv-1');
     expect(cached).toMatchObject({ title: 'Cached', observedStatus: 'present' });
     expect(cached?.lastObservedAt).not.toBeNull();
+  });
+
+  it('sweeps nothing when the records subscription fails before its first snapshot', async () => {
+    setHostRecords(
+      hostRecord({ conversationId: 'conv-1', title: 'Cached' }),
+      hostRecord({ conversationId: 'conv-2', title: 'Also cached' })
+    );
+    await service.attachHost(LOCAL_HOST_REF);
+    await vi.waitFor(() => {
+      expect(registry().getLive('conv-1')).toBeDefined();
+      expect(registry().getLive('conv-2')).toBeDefined();
+    });
+    service.detachHost(LOCAL_HOST_REF);
+
+    // The host client resolves, but attaching its records model fails: the error
+    // snapshot carries no authoritative index, so it must not be applied as an empty one.
+    recordsAttachFails = true;
+    await service.attachHost(LOCAL_HOST_REF);
+    for (let i = 0; i < 10; i++) await setImmediate();
+
+    expect(registry().getLive('conv-1')).toMatchObject({
+      title: 'Cached',
+      observedStatus: 'present',
+    });
+    expect(registry().getLive('conv-2')).toMatchObject({
+      title: 'Also cached',
+      observedStatus: 'present',
+    });
   });
 });
