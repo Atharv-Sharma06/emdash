@@ -66,6 +66,39 @@ describe('GitHub pull request provider (without persistence)', () => {
     expect(graphql).toHaveBeenCalledTimes(1);
   });
   it.each([
+    ['an unknown (deleted fork) head repository', null, ''],
+    [
+      'a fork head repository',
+      { url: 'https://github.com/contrib/emdash' },
+      'https://github.com/contrib/emdash',
+    ],
+    ['a same-repo head repository', { url: repositoryUrl }, repositoryUrl],
+  ])('maps %s to its source URL', async (_label, headRepository, headRepositoryUrl) => {
+    const graphql = vi.fn(async () => ({
+      repository: {
+        pullRequests: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [{ ...gqlPullRequest(), headRefName: 'main', headRepository }],
+        },
+      },
+    }));
+    const { logger } = createStubLogger();
+    const provider = createProvider({
+      githubAuth: fakeGitHubAuth(),
+      logger,
+      createOctokit: () => fakeOctokit(graphql),
+    });
+    const result = await (
+      await repository(provider)
+    ).fetchOpenPage(null, new AbortController().signal);
+    if (!result.success) throw new Error(result.error.type);
+    expect(result.data.data.prs[0]).toMatchObject({
+      repositoryUrl,
+      headRepositoryUrl,
+      headRefName: 'main',
+    });
+  });
+  it.each([
     ['account_unresolvable', 'account_not_found'],
     ['integration_disabled', 'integration_disabled'],
   ])('surfaces %s before making requests', async (authType, expectedType) => {
