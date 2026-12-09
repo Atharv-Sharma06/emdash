@@ -214,6 +214,87 @@ describe('PreviewServerStore', () => {
     expect(wireMocks.restart).toHaveBeenCalledWith({ id: 'forwarded-1' });
   });
 
+  it('keeps one event subscription when host state changes mid-subscribe', async () => {
+    const state = observable.box<ProjectHostAccessState>({ kind: 'ready', hostGeneration: 1 });
+    const hostAccess = {
+      get state() {
+        return state.get();
+      },
+      get liveAction() {
+        return { kind: 'enabled' } as const;
+      },
+    } as ProjectHostAccess;
+    wireMocks.listForWorkspace.mockResolvedValue(ok([]));
+    const unsubscribes: Array<ReturnType<typeof vi.fn>> = [];
+    let releaseFirst: (() => void) | undefined;
+    const subscribeOnce = async (
+      _key: unknown,
+      observer: { onEvent: (event: PreviewServerEvent) => void },
+      gate?: Promise<void>
+    ) => {
+      handlers.push(observer.onEvent);
+      await gate;
+      const unsubscribe = vi.fn();
+      unsubscribes.push(unsubscribe);
+      return unsubscribe;
+    };
+    const firstGate = new Promise<void>((resolve) => (releaseFirst = resolve));
+    // Only the first call is gated; a buggy second subscribe falls back to the default mock.
+    wireMocks.subscribe.mockImplementationOnce((key, observer) =>
+      subscribeOnce(key, observer, firstGate)
+    );
+    const store = new PreviewServerStore({
+      projectId: 'project-1',
+      workspaceId: 'workspace-1',
+      hostAccess,
+    });
+
+    store.start();
+    await vi.waitFor(() => expect(handlers).toHaveLength(1));
+    // A ready -> ready generation bump fires the host reaction before the first subscribe resolves.
+    runInAction(() => state.set({ kind: 'ready', hostGeneration: 2 }));
+    releaseFirst?.();
+    await vi.waitFor(() => expect(unsubscribes).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(wireMocks.subscribe).toHaveBeenCalledTimes(1);
+    store.dispose();
+    expect(unsubscribes.every((unsubscribe) => unsubscribe.mock.calls.length === 1)).toBe(true);
+  });
+
+  it('drops a subscription that resolves after the host went offline', async () => {
+    const state = observable.box<ProjectHostAccessState>({ kind: 'ready', hostGeneration: 1 });
+    const hostAccess = {
+      get state() {
+        return state.get();
+      },
+      get liveAction() {
+        return { kind: 'enabled' } as const;
+      },
+    } as ProjectHostAccess;
+    wireMocks.listForWorkspace.mockResolvedValue(ok([]));
+    const unsubscribe = vi.fn();
+    let release: (() => void) | undefined;
+    wireMocks.subscribe.mockImplementationOnce(async (_key, observer) => {
+      handlers.push(observer.onEvent);
+      await new Promise<void>((resolve) => (release = resolve));
+      return unsubscribe;
+    });
+    const store = new PreviewServerStore({
+      projectId: 'project-1',
+      workspaceId: 'workspace-1',
+      hostAccess,
+    });
+
+    store.start();
+    await vi.waitFor(() => expect(release).toBeDefined());
+    runInAction(() => state.set({ kind: 'degraded', situation: 'offline', recovery: 'automatic' }));
+    release?.();
+    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+    store.dispose();
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps prior observations stale offline and refreshes in place after recovery', async () => {
     const state = observable.box<ProjectHostAccessState>({
       kind: 'ready',
