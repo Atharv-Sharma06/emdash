@@ -45,7 +45,11 @@ vi.mock('node:https', async (importOriginal) => {
     const route = routes(url);
     const req = Object.assign(new EventEmitter(), { destroy: vi.fn(), setTimeout: vi.fn() });
     const headers = route.location === undefined ? {} : { location: route.location };
-    const res = Object.assign(new EventEmitter(), { statusCode: route.status, headers });
+    const res = Object.assign(new EventEmitter(), {
+      statusCode: route.status,
+      headers,
+      resume: vi.fn(),
+    });
     queueMicrotask(() => {
       callback(res);
       if (route.body !== undefined) res.emit('data', Buffer.from(route.body));

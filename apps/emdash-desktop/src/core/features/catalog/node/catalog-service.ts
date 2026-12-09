@@ -33,6 +33,8 @@ export type McpCatalogOptions = {
 
 const DEFAULT_MCP_REGISTRY_BASE_URL = 'https://registry.modelcontextprotocol.io';
 const MCP_REGISTRY_CACHE_TTL_MS = 60 * 60 * 1000;
+/** Pages of 100 fetched for one registry listing; search narrows anything beyond this. */
+const MCP_REGISTRY_MAX_PAGES = 5;
 const CATALOG_VERSION = 2;
 const MAX_REDIRECTS = 5;
 const MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -54,6 +56,7 @@ type RegistryServer = {
   title?: unknown;
   description?: unknown;
   website_url?: unknown;
+  websiteUrl?: unknown;
   source?: unknown;
   repository?: unknown;
   remotes?: unknown;
@@ -83,6 +86,7 @@ function httpsGet(
         if (res.statusCode === 301 || res.statusCode === 302) {
           const location = res.headers.location;
           if (location) {
+            res.resume();
             const resolved = new URL(location, url).href;
             httpsGet(resolved, { ...options, redirectCount: redirectCount + 1 }).then(
               resolve,
@@ -92,24 +96,28 @@ function httpsGet(
           }
         }
         if (res.statusCode && res.statusCode >= 400) {
+          res.resume();
           reject(new HttpStatusError(res.statusCode, url));
           return;
         }
-        let data = '';
+        // Collect raw bytes and decode once: decoding each chunk on its own corrupts
+        // multi-byte UTF-8 characters that straddle a chunk boundary.
+        const chunks: Buffer[] = [];
         let bytes = 0;
         let destroyed = false;
         const maxBytes = options.maxBytes ?? MAX_HTTP_RESPONSE_BYTES;
         res.on('data', (chunk: Buffer | string) => {
-          bytes += Buffer.byteLength(chunk);
+          const buffer = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+          bytes += buffer.length;
           if (bytes > maxBytes) {
             destroyed = true;
             req.destroy(new Error(`Response too large for ${url}`));
             return;
           }
-          data += chunk;
+          chunks.push(buffer);
         });
         res.on('end', () => {
-          if (!destroyed) resolve(data);
+          if (!destroyed) resolve(Buffer.concat(chunks).toString('utf8'));
         });
         res.on('error', reject);
       }
@@ -326,14 +334,32 @@ export class CatalogService {
     const cached = this.mcpRegistryCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return cached.servers;
 
-    const url = new URL('/v0.1/servers', registryBaseUrl);
-    url.searchParams.set('version', 'latest');
-    url.searchParams.set('limit', '100');
-    if (search) url.searchParams.set('search', search);
+    const servers: RegistryServer[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MCP_REGISTRY_MAX_PAGES; page++) {
+      const url = new URL('/v0.1/servers', registryBaseUrl);
+      url.searchParams.set('version', 'latest');
+      url.searchParams.set('limit', '100');
+      if (search) url.searchParams.set('search', search);
+      if (cursor) url.searchParams.set('cursor', cursor);
 
-    const data = await httpsGet(url.href, { maxBytes: 8 * 1024 * 1024 });
-    const parsed = JSON.parse(data) as { servers?: RegistryServer[]; data?: RegistryServer[] };
-    const servers = parsed.servers ?? parsed.data ?? [];
+      const data = await httpsGet(url.href, { maxBytes: 8 * 1024 * 1024 });
+      const parsed = JSON.parse(data) as {
+        servers?: unknown[];
+        data?: unknown[];
+        metadata?: { nextCursor?: unknown };
+      };
+      // v0.1 wraps each entry as `{ server, _meta }`; older responses list servers directly.
+      for (const item of parsed.servers ?? parsed.data ?? []) {
+        const record = recordValue(item);
+        const server = recordValue(record?.server);
+        if (server) servers.push({ ...server, _meta: server._meta ?? record?._meta });
+        else if (record) servers.push(record);
+      }
+      const next = stringValue(parsed.metadata?.nextCursor);
+      if (!next || next === cursor) break;
+      cursor = next;
+    }
     this.mcpRegistryCache.set(cacheKey, {
       expiresAt: Date.now() + MCP_REGISTRY_CACHE_TTL_MS,
       servers,
@@ -725,8 +751,10 @@ function registryServerToCatalogEntry(server: RegistryServer): McpCatalogEntry |
   if (!defaultConfig) return null;
   const name = stringValue(server.title) ?? titleCaseSlug(registryName.split('/').at(-1) ?? '');
   const docsUrl =
+    stringValue(server.websiteUrl) ??
     stringValue(server.website_url) ??
     stringValue(server.repository) ??
+    stringValue(recordValue(server.repository)?.url) ??
     stringValue(server.source) ??
     DEFAULT_MCP_REGISTRY_BASE_URL;
   return {
@@ -752,22 +780,27 @@ function registryServerDefaultConfig(server: RegistryServer): RawServerEntry | n
     .map(recordValue)
     .find((entry): entry is Record<string, unknown> => {
       const registry =
+        stringValue(entry?.registryType) ??
         stringValue(entry?.registry_name) ??
         stringValue(entry?.registry) ??
         stringValue(entry?.package_registry);
-      return registry?.toLowerCase() === 'npm' && Boolean(stringValue(entry?.name));
+      return registry?.toLowerCase() === 'npm' && Boolean(packageIdentifier(entry));
     });
-  if (!npmPackage) return null;
+  const packageName = npmPackage ? packageIdentifier(npmPackage) : undefined;
+  if (!npmPackage || !packageName) return null;
 
-  const packageName = stringValue(npmPackage.name)!;
   const version = stringValue(npmPackage.version);
   const args = ['-y', version ? `${packageName}@${version}` : packageName];
   for (const arg of packageArguments(npmPackage)) args.push(arg);
   return { command: 'npx', args };
 }
 
+function packageIdentifier(pkg: Record<string, unknown> | undefined): string | undefined {
+  return stringValue(pkg?.identifier) ?? stringValue(pkg?.name);
+}
+
 function packageArguments(pkg: Record<string, unknown>): string[] {
-  return arrayValue(pkg.package_arguments)
+  return arrayValue(pkg.packageArguments ?? pkg.package_arguments)
     .map((entry) => (typeof entry === 'string' ? entry : stringValue(recordValue(entry)?.value)))
     .filter((entry): entry is string => Boolean(entry));
 }
