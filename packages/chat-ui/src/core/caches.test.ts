@@ -7,8 +7,17 @@
  * @vitest-environment jsdom
  */
 
-import { describe, expect, it } from 'vitest';
+import { prepareRichInline as rawPrepareRichInline } from '@chenglou/pretext/rich-inline';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createChatCaches } from './caches';
+
+// jsdom has no canvas, so replace pretext's measurement with a stub that
+// returns a fresh object per call. That lets the tests observe cache hits
+// (same reference, no extra call) and misses (new reference, extra call).
+vi.mock('@chenglou/pretext/rich-inline', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  prepareRichInline: vi.fn(() => ({})),
+}));
 
 // ── computeDiff memoization ───────────────────────────────────────────────────
 
@@ -296,5 +305,54 @@ describe('createChatCaches().settledBlockCount', () => {
     caches.parseBlocksStreaming('m2', 'Other message, no boundary yet');
     expect(caches.settledBlockCount('m1')).toBe(1);
     expect(caches.settledBlockCount('m2')).toBe(0);
+  });
+});
+
+// ── prepareRichInline ─────────────────────────────────────────────────────────
+
+describe('createChatCaches().prepareRichInline', () => {
+  const FONT = '14px Inter';
+  // Larger than any sane cache cap; entries are tiny because pretext is stubbed.
+  const OVERFLOW = 10_000;
+  const prepareMock = vi.mocked(rawPrepareRichInline);
+
+  beforeEach(() => {
+    prepareMock.mockClear();
+  });
+
+  it('memoizes identical items — same reference, prepared once', () => {
+    const caches = createChatCaches();
+    const a = caches.prepareRichInline([{ text: 'hello world', font: FONT }]);
+    const b = caches.prepareRichInline([{ text: 'hello world', font: FONT }]);
+    expect(a).toBe(b);
+    expect(prepareMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('is bounded — streaming prefixes evict the oldest entries (LRU)', () => {
+    const caches = createChatCaches();
+    const hot = [{ text: 'frequently re-measured segment', font: FONT }];
+    const cold = [{ text: 'measured once, never again', font: FONT }];
+    const hotPrepared = caches.prepareRichInline(hot);
+    const coldPrepared = caches.prepareRichInline(cold);
+
+    // Simulate a long stream: every chunk produces a new prefix key. Keep the
+    // hot segment recently used so LRU order (not insertion order) decides.
+    for (let i = 1; i <= OVERFLOW; i++) {
+      caches.prepareRichInline([{ text: `streamed paragraph prefix ${i}`, font: FONT }]);
+      if (i % 50 === 0) caches.prepareRichInline(hot);
+    }
+
+    prepareMock.mockClear();
+    expect(caches.prepareRichInline(hot)).toBe(hotPrepared);
+    expect(prepareMock).not.toHaveBeenCalled();
+
+    const coldAgain = caches.prepareRichInline(cold);
+    expect(prepareMock).toHaveBeenCalledTimes(1);
+    expect(coldAgain).not.toBe(coldPrepared);
+
+    // The earliest streamed prefix must have been evicted as well.
+    prepareMock.mockClear();
+    caches.prepareRichInline([{ text: 'streamed paragraph prefix 1', font: FONT }]);
+    expect(prepareMock).toHaveBeenCalledTimes(1);
   });
 });
