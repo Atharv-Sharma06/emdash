@@ -7,6 +7,7 @@ import type {
 import { createRepository, deleteRepository, listOwners, probeHost } from './index';
 
 const octokit = vi.hoisted(() => ({
+  paginate: vi.fn(),
   rest: {
     users: { getAuthenticated: vi.fn() },
     orgs: { listForAuthenticatedUser: vi.fn() },
@@ -38,6 +39,7 @@ beforeEach(() => {
     data: { login: 'testuser', avatar_url: 'https://avatars.githubusercontent.com/u/1' },
   });
   octokit.rest.orgs.listForAuthenticatedUser.mockResolvedValue({ data: [] });
+  octokit.paginate.mockResolvedValue([]);
 });
 
 describe('GitHub repository plugin', () => {
@@ -52,9 +54,9 @@ describe('GitHub repository plugin', () => {
 
   describe('listOwners', () => {
     it('returns the user followed by organizations', async () => {
-      octokit.rest.orgs.listForAuthenticatedUser.mockResolvedValue({
-        data: [{ login: 'acme', avatar_url: 'https://avatars.githubusercontent.com/u/2' }],
-      });
+      octokit.paginate.mockResolvedValue([
+        { login: 'acme', avatar_url: 'https://avatars.githubusercontent.com/u/2' },
+      ]);
       await expect(listOwners(connected)).resolves.toEqual({
         success: true,
         data: [
@@ -72,8 +74,41 @@ describe('GitHub repository plugin', () => {
       });
     });
 
+    it('lists organizations beyond the first page', async () => {
+      const orgs = Array.from({ length: 35 }, (_, index) => ({
+        login: `acme-${index}`,
+        avatar_url: `https://avatars.githubusercontent.com/u/${index + 2}`,
+      }));
+      // A single request returns GitHub's default page of 30; paginate follows every page.
+      octokit.rest.orgs.listForAuthenticatedUser.mockResolvedValue({ data: orgs.slice(0, 30) });
+      octokit.paginate.mockResolvedValue(orgs);
+
+      const result = await listOwners(connected);
+
+      expect(result).toEqual({
+        success: true,
+        data: [
+          {
+            login: 'testuser',
+            type: 'User',
+            avatarUrl: 'https://avatars.githubusercontent.com/u/1',
+          },
+          ...orgs.map((org) => ({
+            login: org.login,
+            type: 'Organization',
+            avatarUrl: org.avatar_url,
+          })),
+        ],
+      });
+      expect(octokit.paginate).toHaveBeenCalledWith(
+        octokit.rest.orgs.listForAuthenticatedUser,
+        expect.objectContaining({ per_page: 100 })
+      );
+    });
+
     it('returns the user alone when organization listing fails', async () => {
       octokit.rest.orgs.listForAuthenticatedUser.mockRejectedValue(new Error('forbidden'));
+      octokit.paginate.mockRejectedValue(new Error('forbidden'));
       await expect(listOwners(connected)).resolves.toEqual({
         success: true,
         data: [
@@ -84,6 +119,10 @@ describe('GitHub repository plugin', () => {
           },
         ],
       });
+      expect(log.warn).toHaveBeenCalledWith(
+        'GitHub listOwners: organization listing failed',
+        expect.objectContaining({ error: expect.any(Error) })
+      );
     });
 
     it('keeps GitHub’s error message while typing the failure', async () => {
