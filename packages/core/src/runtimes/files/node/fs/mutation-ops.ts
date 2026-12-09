@@ -1,4 +1,4 @@
-import { cp, lstat, mkdir, open, rename, rm, rmdir, unlink } from 'node:fs/promises';
+import { cp, lstat, mkdir, open, readdir, rename, rm, rmdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { err, ok, type Result } from '@emdash/shared';
 import type { PortableRelativePath } from '#primitives/path/api';
@@ -74,7 +74,15 @@ export async function moveBetweenRoots(
     destination.data.absolutePath,
     destination.data.path
   );
-  if (!available.success) return available;
+  if (
+    !available.success &&
+    !(
+      available.error.type === 'already-exists' &&
+      (await isCaseOnlyAlias(source.data.absolutePath, destination.data.absolutePath))
+    )
+  ) {
+    return available;
+  }
   return from.root.runFileMutation(source.data.absolutePath, async () => {
     try {
       await rename(source.data.absolutePath, destination.data.absolutePath);
@@ -172,4 +180,44 @@ async function destinationAvailable(
       ? ok<void>()
       : err(toFsError(error, relativePath));
   }
+}
+
+/**
+ * Whether an occupied move destination is only the source reached under a different
+ * spelling, as case-insensitive volumes (default APFS, NTFS) resolve `README.md` to an
+ * existing `readme.md`. Such a rename changes the stored name and must not be rejected as
+ * a collision. Any other entry, including a hard link to the source stored under the exact
+ * destination name or under another name, still counts as occupied.
+ */
+async function isCaseOnlyAlias(source: string, destination: string): Promise<boolean> {
+  if (
+    source === destination ||
+    path.dirname(source) !== path.dirname(destination) ||
+    foldName(path.basename(source)) !== foldName(path.basename(destination))
+  ) {
+    return false;
+  }
+  try {
+    const [sourceStats, destinationStats] = await Promise.all([
+      lstat(source, { bigint: true }),
+      lstat(destination, { bigint: true }),
+    ]);
+    // Like Node's own `fs.cp` identity check, a zero inode proves nothing.
+    if (
+      destinationStats.ino === 0n ||
+      sourceStats.dev !== destinationStats.dev ||
+      sourceStats.ino !== destinationStats.ino
+    ) {
+      return false;
+    }
+    const names = await readdir(path.dirname(destination));
+    return !names.includes(path.basename(destination));
+  } catch {
+    return false;
+  }
+}
+
+/** Approximates the name folding of case- and normalization-insensitive volumes. */
+function foldName(name: string): string {
+  return name.normalize('NFC').toLowerCase();
 }
