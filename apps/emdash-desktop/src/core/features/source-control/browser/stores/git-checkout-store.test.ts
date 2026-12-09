@@ -451,6 +451,36 @@ describe('GitCheckoutStore', () => {
     store.dispose();
   });
 
+  it('counts untracked file lines the way git numstat does', async () => {
+    const contents: Record<string, string> = {
+      'config.json': '{"a":1}',
+      'two-lines.txt': 'a\nb',
+      'terminated.txt': 'a\nb\n',
+      'empty.txt': '',
+    };
+    statusState.set(untrackedStatus(Object.keys(contents)));
+    mocks.readFileText.mockImplementation(async ({ uri }: { uri: string }) => {
+      const name = Object.keys(contents).find((path) => uri.endsWith(path));
+      const content = name === undefined ? '' : contents[name];
+      return ok({ content, truncated: false, totalSize: content.length, etag: 'etag' });
+    });
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+    await waitFor(() => store.totalLinesAdded > 0);
+
+    const additions = Object.fromEntries(
+      store.unstagedFileChanges.map((change) => [change.path, change.additions])
+    );
+    expect(additions).toEqual({
+      'config.json': 1,
+      'two-lines.txt': 2,
+      'terminated.txt': 2,
+      'empty.txt': 0,
+    });
+    expect(store.totalLinesAdded).toBe(5);
+    store.dispose();
+  });
+
   it('projects unstaged membership before the mutation settles', async () => {
     statusState.set(stagedStatus('src/index.ts'));
     const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
@@ -609,6 +639,25 @@ function stagedStatus(changedPath: string): CheckoutStatusState {
       },
     },
     summary: { staged: 1, unstaged: 0, conflicted: 0, untracked: 0 },
+    operation: 'none',
+  };
+}
+
+function untrackedStatus(changedPaths: readonly string[]): CheckoutStatusState {
+  const entries: Extract<CheckoutStatusState, { kind: 'ok' }>['entries'] = {};
+  for (const changedPath of changedPaths) {
+    const path = portablePath(changedPath);
+    entries[path] = {
+      path,
+      index: 'untracked',
+      worktree: 'untracked',
+      isConflicted: false,
+    };
+  }
+  return {
+    kind: 'ok',
+    entries,
+    summary: { staged: 0, unstaged: 0, conflicted: 0, untracked: changedPaths.length },
     operation: 'none',
   };
 }
