@@ -12,6 +12,6 @@ exports[`streaming block snapshots > paragraph 1`] = `"60ab456cb5e90faf713315f31
 
 exports[`streaming block snapshots > surrogate 1`] = `"756f38ba2265cbea4f2c78cf0faf3ff5beeb1bc82c801e72dd48023ce4292612"`;
 
-exports[`streaming block snapshots > syntax 1`] = `"4456bc19379d428d09e6e32d56e3bcde6f4665a56160d201d1912b6abf1c82a3"`;
+exports[`streaming block snapshots > syntax 1`] = `"16a5b9a1c222a8cb654883cb764ee2218b48c3e622f1a5187c7d47451593c9f1"`;
 
 exports[`streaming block snapshots > table 1`] = `"1f724b3f1159ab6d2fbf132b481df8850dae216a2559f0cfb5516a1a218b2261"`;
