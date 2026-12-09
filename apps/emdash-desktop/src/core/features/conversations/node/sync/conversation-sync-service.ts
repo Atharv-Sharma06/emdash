@@ -7,7 +7,7 @@ import {
 } from '@emdash/core/runtimes/conversations/api';
 import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
-import { observe, remote, whenReady } from '@emdash/wire/state';
+import { observe, remote, whenReady, type StateStatus } from '@emdash/wire/state';
 import type { AppDb } from '@core/services/app-db/node/db';
 import { getProviderSettingsService } from '../provider-settings-service';
 import {
@@ -59,8 +59,10 @@ export class ConversationSyncService {
     observe(
       list,
       (snapshot) => {
-        if (snapshot.status === 'loading') return;
-        const parsed = conversationRecordsSchema.parse(snapshot.value ?? {});
+        // Only an authoritative read may sweep: an errored attach carries no index, and
+        // applying it as `{}` would untrack or mark missing every cached row for the host.
+        if (!isAuthoritative(snapshot)) return;
+        const parsed = conversationRecordsSchema.parse(snapshot.value);
         chain = chain
           .then(async () => {
             if (this.attachments.get(key) !== scope) return;
@@ -87,8 +89,8 @@ export class ConversationSyncService {
       observe(
         sessions(undefined).states.list,
         (snapshot) => {
-          if (snapshot.status === 'loading') return;
-          const current = snapshot.value ?? {};
+          if (!isAuthoritative(snapshot)) return;
+          const current = snapshot.value;
           for (const [id, child] of subscriptions)
             if (!current[id]) {
               subscriptions.delete(id);
@@ -175,4 +177,13 @@ function hostIdentityFor(host: HostRef): ConversationHostIdentity {
   return isLocalHostRef(host)
     ? { location: 'local', sshConnectionId: null }
     : { location: 'remote', sshConnectionId: host.id };
+}
+
+function isAuthoritative<T>(snapshot: {
+  status: StateStatus;
+  value: T | undefined;
+}): snapshot is { status: StateStatus; value: T } {
+  return (
+    (snapshot.status === 'live' || snapshot.status === 'stale') && snapshot.value !== undefined
+  );
 }
