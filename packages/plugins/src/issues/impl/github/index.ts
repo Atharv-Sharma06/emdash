@@ -6,10 +6,14 @@ import {
 } from '../../../integrations/impl/github/client';
 import { toGitHubIntegrationError } from '../../../integrations/impl/github/error';
 import { resolveGitHubRepository } from '../../../integrations/impl/github/repo-resolver';
+import type { GitHubIssue } from '../../../integrations/impl/github/types';
 import { clampIssueLimit, normalizeSearchTerm } from '../../helpers/provider-inputs';
 import { defineIssuesPlugin, registerIssuesPluginBehavior } from '../../plugin';
 import type { IssueListResult, IssueQueryOpts, IssueSearchOpts } from '../../types';
 import { toIssueData } from './mapper';
+
+/** Upper bound on REST pages fetched for one issue list, to cap API usage on PR-heavy repos. */
+const MAX_LIST_PAGES = 5;
 
 export async function listIssues(
   host: ConnectedIntegrationHostContext,
@@ -23,17 +27,28 @@ export async function listIssues(
 
   const octokit = createGitHubClient(parsedCredentials.data);
 
-  try {
-    const { data } = await octokit.rest.issues.listForRepo({
-      owner: repository.data.owner,
-      repo: repository.data.repo,
-      state: 'open',
-      per_page: clampIssueLimit(opts.limit, 50, 100),
-      sort: 'updated',
-      direction: 'desc',
-    });
+  const limit = clampIssueLimit(opts.limit, 50, 100);
 
-    return ok(data.filter((issue) => !issue.pull_request).map(toIssueData));
+  try {
+    // The issues endpoint also returns pull requests. Filtering them out of a single page
+    // leaves PR-heavy repos with few or no issues, so keep paging until `limit` real issues
+    // are collected, the repo runs out, or the page cap is hit.
+    const collected: GitHubIssue[] = [];
+    for (let page = 1; page <= MAX_LIST_PAGES && collected.length < limit; page++) {
+      const { data } = await octokit.rest.issues.listForRepo({
+        owner: repository.data.owner,
+        repo: repository.data.repo,
+        state: 'open',
+        per_page: limit,
+        page,
+        sort: 'updated',
+        direction: 'desc',
+      });
+      collected.push(...data.filter((issue) => !issue.pull_request));
+      if (data.length < limit) break;
+    }
+
+    return ok(collected.slice(0, limit).map(toIssueData));
   } catch (error) {
     host.log.warn('GitHub listIssues failed', { error });
     return err(toGitHubIntegrationError(error, 'Unable to fetch GitHub issues.'));
