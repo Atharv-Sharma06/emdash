@@ -46,7 +46,10 @@ export const DeleteTaskModal = observer(function DeleteTaskModal({
   const { data: preflight = null } = useQuery({
     queryKey: ['deleteTaskPreflight', projectId, taskIds],
     enabled: !hostActionDisabledReason,
+    // Stakes are live mirror state: keep them stable while the dialog is open, but drop them
+    // on close so every open reads fresh stakes and stays loading (Delete disabled) until then.
     staleTime: Infinity,
+    gcTime: 0,
     queryFn: async () => {
       try {
         return (await (await getTasksWireClient()).getDeletePreflight({ projectId, taskIds }))
