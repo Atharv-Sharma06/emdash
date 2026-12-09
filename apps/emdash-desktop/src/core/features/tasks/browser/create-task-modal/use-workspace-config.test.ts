@@ -24,6 +24,7 @@ const repositoryStoreMock = vi.hoisted(() => ({
   } as {
     baseRemote: { name: string; url: string } | null;
     pushRemote: { name: string; url: string } | null;
+    remotes?: { name: string; url: string }[];
     effectiveGitSettings?: {
       pushRemote: { provenance: { kind: string; staleValue?: string } };
     };
@@ -502,6 +503,40 @@ describe('useWorkspaceConfig branch selection', () => {
       fromBranch: { type: 'local', branch: 'release/v2' },
       pushBranch: false,
     });
+  });
+
+  it('reports a branch conflict without stripping non-remote prefixes', async () => {
+    const origin = { name: 'origin', url: 'https://github.com/acme/repo.git' };
+    repositoryStoreMock.current = { baseRemote: origin, pushRemote: origin, remotes: [origin] };
+    workspaceOptionsMock.current = ['feature/login', 'origin/main'].map((branchName) => ({
+      key: branchName,
+      workspaceId: branchName,
+      kind: 'worktree',
+      path: `/repo/${branchName}`,
+      branchName,
+      linesAdded: null,
+      linesDeleted: null,
+      taskName: null,
+      isLive: false,
+      linkedTaskCount: 0,
+    }));
+    await renderProbe({
+      mode: 'new-worktree',
+      presetId: 'new-worktree',
+      branchSelection: {
+        createBranchAndWorktree: false,
+        branchOverride: { type: 'local', branch: 'login' },
+      },
+    });
+
+    expect(latestState?.branchConflict).toBeNull();
+
+    // A legacy row qualified with one of the project's remotes still conflicts.
+    act(() => {
+      latestState?.branchSelection.setSelectedBranch({ type: 'local', branch: 'main' });
+    });
+
+    expect(latestState?.branchConflict?.workspaceId).toBe('origin/main');
   });
 
   it('defaults unborn repositories to the repository root workspace', async () => {

@@ -34,3 +34,29 @@ export function projectWorkspaceOption(row: ProjectWorkspaceRow): ProjectWorkspa
     ...(disabledReason ? { disabledReason } : {}),
   };
 }
+
+/**
+ * Finds the worktree that already has `selectedBranch` checked out. Legacy rows may carry a
+ * remote-qualified name ("origin/main"); that prefix is ignored only when it names one of
+ * the project's remotes, so a local branch such as "feature/login" never matches "login".
+ */
+export function findBranchConflict(
+  options: readonly ProjectWorkspaceOption[],
+  selectedBranch: string,
+  remoteNames: readonly string[]
+): ProjectWorkspaceOption | null {
+  return (
+    options.find((option) => {
+      if (option.kind === 'repository' || option.disabledReason) return false;
+      const branch = option.branchName;
+      if (!branch) return false;
+      if (branch === selectedBranch) return true;
+      const slash = branch.indexOf('/');
+      return (
+        slash > 0 &&
+        remoteNames.includes(branch.slice(0, slash)) &&
+        branch.slice(slash + 1) === selectedBranch
+      );
+    }) ?? null
+  );
+}
