@@ -225,6 +225,25 @@ describe('createChatCaches().parseBlocksStreaming', () => {
     // Still a code block in the growing tail.
     expect(blocks.some((b) => b.kind === 'code')).toBe(true);
   });
+  it('does not close an outer fence on a nested fence with an info string', () => {
+    const caches = createChatCaches();
+    // A ````md block quoting a ```js example: the ```js line and its bare ``` are content.
+    const text = 'Intro.\n\n````md\n```js\nconst x = 1;\n```\n\nMore example text.\n';
+    caches.parseBlocksStreaming('m1', text);
+    // Only the intro has settled; the outer block is still open.
+    expect(caches.settledBlockCount('m1')).toBe(1);
+
+    const blocks = caches.parseBlocksStreaming('m1', text + '````\n\nAfter.');
+    expect(caches.settledBlockCount('m1')).toBe(2);
+    expect(blocks.map((b) => b.kind)).toEqual(['prose', 'code', 'prose']);
+    expect(blocks.filter((b) => b.kind === 'code')).toHaveLength(1);
+  });
+
+  it('only closes a fence with the same character', () => {
+    const caches = createChatCaches();
+    caches.parseBlocksStreaming('m1', 'Intro.\n\n~~~\ncode\n```\n\nstill code\n');
+    expect(caches.settledBlockCount('m1')).toBe(1);
+  });
 });
 
 // ── settledBlockCount ─────────────────────────────────────────────────────────

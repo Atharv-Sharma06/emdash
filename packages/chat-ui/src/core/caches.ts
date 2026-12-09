@@ -68,31 +68,53 @@ type StreamingRecord = {
   counter: number;
 };
 
+/** The fence that opened the current code block: its character and run length. */
+type OpenFence = { char: string; length: number } | null;
+
+const FENCE_LINE = /^\s*(`{3,}|~{3,})(.*)$/;
+
 /**
- * Returns true if `text` ends inside an open code fence (a line starting with
- * 3+ backticks or tildes). Used to avoid treating blank lines inside code blocks
- * as safe streaming-parse boundaries.
+ * Advances fence state by one line, following CommonMark: a block opens on any fence line
+ * (a backtick fence's info string may not contain backticks), and only a fence of the same
+ * character, at least as long as the opener and with nothing after it, closes it. A nested
+ * fence such as a ```js inside a ````md block is content, not a close.
  */
-function endsInsideFence(text: string): boolean {
-  let inside = false;
+function nextFenceState(open: OpenFence, line: string): OpenFence {
+  const match = FENCE_LINE.exec(line);
+  if (!match) return open;
+  const run = match[1] ?? '';
+  const rest = match[2] ?? '';
+  const char = run[0] ?? '';
+  if (!open) {
+    if (char === '`' && rest.includes('`')) return null;
+    return { char, length: run.length };
+  }
+  if (char === open.char && run.length >= open.length && rest.trim() === '') return null;
+  return open;
+}
+
+/**
+ * Returns the fence still open at the end of `text`, or null. Used to avoid treating blank
+ * lines inside code blocks as safe streaming-parse boundaries.
+ */
+function openFenceAtEnd(text: string): OpenFence {
+  let open: OpenFence = null;
   let i = 0;
   while (i < text.length) {
     const nlIdx = text.indexOf('\n', i);
     const lineEnd = nlIdx === -1 ? text.length : nlIdx;
-    const line = text.slice(i, lineEnd);
-    if (/^\s*(`{3,}|~{3,})/.test(line)) inside = !inside;
+    open = nextFenceState(open, text.slice(i, lineEnd));
     if (nlIdx === -1) break;
     i = nlIdx + 1;
   }
-  return inside;
+  return open;
 }
 
 /**
  * Returns the position in `tail` immediately after the last safe streaming
  * parse boundary. Two events constitute a safe boundary:
  *
- *   1. A closing code fence line (3+ backticks/tildes at line start that
- *      transitions `inside` from true to false). The code block is
+ *   1. A line that closes the open code fence. The code block is
  *      structurally complete at this point — remark parses it identically
  *      in isolation — so we commit immediately without waiting for a trailing
  *      blank line.
@@ -104,23 +126,20 @@ function endsInsideFence(text: string): boolean {
  * inside a code fence opened in the stable prefix.
  */
 function findSafeStreamBoundary(stableText: string, tail: string): number {
-  let inside = endsInsideFence(stableText);
+  let open = openFenceAtEnd(stableText);
   let lastSafe = 0;
   let i = 0;
 
   while (i < tail.length) {
     const nlIdx = tail.indexOf('\n', i);
     if (nlIdx === -1) break;
-    const line = tail.slice(i, nlIdx);
-    const isFence = /^\s*(`{3,}|~{3,})/.test(line);
-    if (isFence) {
-      inside = !inside;
-      // A line that just closed a fence is a safe commit point: the fenced
-      // code block is structurally complete even without a trailing blank line.
-      if (!inside) lastSafe = nlIdx + 1;
-    }
+    const wasOpen = open !== null;
+    open = nextFenceState(open, tail.slice(i, nlIdx));
+    // A line that just closed a fence is a safe commit point: the fenced
+    // code block is structurally complete even without a trailing blank line.
+    if (wasOpen && !open) lastSafe = nlIdx + 1;
     // A blank line outside a fence is also a safe boundary.
-    if (!inside && tail[nlIdx + 1] === '\n') {
+    if (!open && tail[nlIdx + 1] === '\n') {
       lastSafe = nlIdx + 2;
     }
     i = nlIdx + 1;
