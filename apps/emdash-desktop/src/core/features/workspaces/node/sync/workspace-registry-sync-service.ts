@@ -5,7 +5,7 @@ import {
 } from '@emdash/core/runtimes/workspace-registry/api';
 import type { RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import { createScope, type Scope } from '@emdash/shared/concurrency';
-import { observe, remote, whenReady } from '@emdash/wire/state';
+import { observe, remote, whenReady, type StateStatus } from '@emdash/wire/state';
 import type { WorkspaceHostIdentity } from '@core/features/workspaces/api/node/registry';
 import type { AppDb } from '@core/services/app-db/node/db';
 import {
@@ -61,10 +61,13 @@ export class WorkspaceRegistrySyncService {
     observe(
       list,
       (snapshot) => {
-        if (snapshot.status === 'loading' || identityFailed) return;
-        const parsed = workspaceRecordsSchema.parse(snapshot.value ?? {});
+        // Only an authoritative read may sweep: an errored attach carries no index, and
+        // applying it as `{}` would untrack or mark missing every workspace row for the host.
+        if (identityFailed || !isAuthoritative(snapshot)) return;
+        const parsed = workspaceRecordsSchema.parse(snapshot.value);
         chain = chain
           .then(async () => {
+            if (this.attachments.get(key) !== scope) return;
             await applyWorkspaceRegistrySnapshot({
               db: this.options.db,
               host: hostIdentity,
@@ -113,4 +116,13 @@ function hostIdentityFor(host: HostRef): WorkspaceHostIdentity {
   return isLocalHostRef(host)
     ? { location: 'local', sshConnectionId: null }
     : { location: 'remote', sshConnectionId: host.id };
+}
+
+function isAuthoritative<T>(snapshot: {
+  status: StateStatus;
+  value: T | undefined;
+}): snapshot is { status: StateStatus; value: T } {
+  return (
+    (snapshot.status === 'live' || snapshot.status === 'stale') && snapshot.value !== undefined
+  );
 }
