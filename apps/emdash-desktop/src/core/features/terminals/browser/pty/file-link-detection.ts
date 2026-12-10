@@ -1,4 +1,5 @@
 import type { ILink } from '@xterm/xterm';
+import { columnMapForLine } from './buffer-cell-columns';
 
 // Lookbehind on `:` keeps URLs (`https://...`) with WebLinksAddon.
 const FILE_PATH_PATTERN =
@@ -24,7 +25,8 @@ export type FileLinkMatch = {
 type LogicalLine = {
   startBufferIndex: number;
   lineTexts: string[];
-  lineStartColumns: number[];
+  /** 1-based buffer column for each UTF-16 offset of the matching `lineTexts` entry. */
+  columnForOffsetOnLine: Array<(offset: number) => number>;
   text: string;
 };
 
@@ -76,7 +78,7 @@ function getWrappedLogicalLine(buffer: BufferLike, bufferIndex: number): Logical
   }
 
   const lineTexts: string[] = [];
-  const lineStartColumns: number[] = [];
+  const columnForOffsetOnLine: Array<(offset: number) => number> = [];
   let currentIndex = startBufferIndex;
   let totalLength = 0;
   while (true) {
@@ -85,7 +87,7 @@ function getWrappedLogicalLine(buffer: BufferLike, bufferIndex: number): Logical
 
     const text = currentLine.translateToString(true);
     lineTexts.push(text);
-    lineStartColumns.push(0);
+    columnForOffsetOnLine.push(columnMapForLine(currentLine, text));
     totalLength += text.length;
     if (totalLength > MAX_WRAPPED_LINE_LENGTH) return null;
 
@@ -97,7 +99,7 @@ function getWrappedLogicalLine(buffer: BufferLike, bufferIndex: number): Logical
   return expandHardLineBreakPathContinuations(buffer, {
     startBufferIndex,
     lineTexts,
-    lineStartColumns,
+    columnForOffsetOnLine,
     text: lineTexts.join(''),
   });
 }
@@ -114,6 +116,7 @@ function expandHardLineBreakPathContinuations(
     : previousBufferLine?.translateToString(true);
   if (
     firstLine !== undefined &&
+    previousBufferLine !== undefined &&
     previousLine !== undefined &&
     endsWithPathContinuation(previousLine) &&
     startsWithPathContinuation(firstLine)
@@ -125,10 +128,10 @@ function expandHardLineBreakPathContinuations(
         trimPathContinuationStart(firstLine),
         ...expanded.lineTexts.slice(1),
       ],
-      lineStartColumns: [
-        0,
-        countLeadingWhitespace(firstLine),
-        ...expanded.lineStartColumns.slice(1),
+      columnForOffsetOnLine: [
+        columnMapForLine(previousBufferLine, previousLine),
+        skipOffsets(expanded.columnForOffsetOnLine[0], countLeadingWhitespace(firstLine)),
+        ...expanded.columnForOffsetOnLine.slice(1),
       ],
       text: '',
     };
@@ -136,8 +139,10 @@ function expandHardLineBreakPathContinuations(
   }
 
   const lastLineIndex = expanded.startBufferIndex + expanded.lineTexts.length - 1;
-  const nextLine = buffer.getLine(lastLineIndex + 1)?.translateToString(true);
+  const nextBufferLine = buffer.getLine(lastLineIndex + 1);
+  const nextLine = nextBufferLine?.translateToString(true);
   if (
+    nextBufferLine !== undefined &&
     nextLine !== undefined &&
     endsWithPathContinuation(expanded.text) &&
     startsWithPathContinuation(nextLine)
@@ -146,12 +151,23 @@ function expandHardLineBreakPathContinuations(
     expanded = {
       startBufferIndex: expanded.startBufferIndex,
       lineTexts: [...expanded.lineTexts, trimmedNextLine],
-      lineStartColumns: [...expanded.lineStartColumns, countLeadingWhitespace(nextLine)],
+      columnForOffsetOnLine: [
+        ...expanded.columnForOffsetOnLine,
+        skipOffsets(columnMapForLine(nextBufferLine, nextLine), countLeadingWhitespace(nextLine)),
+      ],
       text: expanded.text + trimmedNextLine,
     };
   }
 
   return expanded.text.length > MAX_WRAPPED_LINE_LENGTH ? logicalLine : expanded;
+}
+
+/** Column map for a line whose text had its first `count` UTF-16 units trimmed. */
+function skipOffsets(
+  columnForOffset: (offset: number) => number,
+  count: number
+): (offset: number) => number {
+  return (offset) => columnForOffset(offset + count);
 }
 
 function endsWithPathContinuation(text: string): boolean {
@@ -201,15 +217,14 @@ function mapOffsetRangeToVisibleBufferRanges(
     const segmentStartOffset = Math.max(startOffset, lineStartOffset);
     const segmentEndOffset = Math.min(endOffset, lineEndOffset);
     if (segmentStartOffset < segmentEndOffset) {
-      const xOffset = logicalLine.lineStartColumns[lineIndex] ?? 0;
       const y = logicalLine.startBufferIndex + lineIndex + 1;
       ranges.push({
         start: {
-          x: xOffset + segmentStartOffset - lineStartOffset + 1,
+          x: columnAt(logicalLine, lineIndex, segmentStartOffset - lineStartOffset),
           y,
         },
         end: {
-          x: xOffset + segmentEndOffset - lineStartOffset,
+          x: columnAt(logicalLine, lineIndex, segmentEndOffset - lineStartOffset - 1),
           y,
         },
       });
@@ -236,11 +251,15 @@ function mapOffsetToBufferPosition(
     const lineLength = logicalLine.lineTexts[lineIndex]?.length ?? 0;
     if (remaining < lineLength) {
       return {
-        x: (logicalLine.lineStartColumns[lineIndex] ?? 0) + remaining + 1,
+        x: columnAt(logicalLine, lineIndex, remaining),
         y: logicalLine.startBufferIndex + lineIndex + 1,
       };
     }
     remaining -= lineLength;
   }
   return null;
+}
+
+function columnAt(logicalLine: LogicalLine, lineIndex: number, offset: number): number {
+  return logicalLine.columnForOffsetOnLine[lineIndex]?.(offset) ?? offset + 1;
 }

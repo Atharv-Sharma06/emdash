@@ -1,3 +1,5 @@
+import { cellSpanMapForLine, type CellSpan } from './buffer-cell-columns';
+
 export interface TerminalSearchBufferLineLike {
   isWrapped?: boolean;
   translateToString(trimRight?: boolean, startColumn?: number, endColumn?: number): string;
@@ -17,6 +19,16 @@ export interface TerminalSearchMatch {
 interface PhysicalLineSegment {
   row: number;
   startIndex: number;
+  textLength: number;
+  cellAt: (offset: number) => CellSpan;
+}
+
+interface CellPosition {
+  segmentIndex: number;
+  /** 0-based first cell. */
+  start: number;
+  /** 0-based cell after the last. */
+  end: number;
 }
 
 interface LogicalLine {
@@ -41,6 +53,8 @@ function buildLogicalLines(buffer: TerminalSearchBufferLike): LogicalLine[] {
     current.segments.push({
       row: index,
       startIndex: current.text.length,
+      textLength: text.length,
+      cellAt: cellSpanMapForLine(line, text),
     });
     current.text += text;
   }
@@ -50,26 +64,41 @@ function buildLogicalLines(buffer: TerminalSearchBufferLike): LogicalLine[] {
   return logicalLines;
 }
 
-function resolveMatchStart(
-  segments: PhysicalLineSegment[],
-  startIndex: number
-): TerminalSearchMatch {
-  for (let index = segments.length - 1; index >= 0; index -= 1) {
-    const segment = segments[index];
-    if (startIndex >= segment.startIndex) {
-      return {
-        row: segment.row,
-        col: startIndex - segment.startIndex,
-        length: 0,
-      };
+function resolveCellPosition(segments: PhysicalLineSegment[], index: number): CellPosition {
+  for (let segmentIndex = segments.length - 1; segmentIndex >= 0; segmentIndex -= 1) {
+    const segment = segments[segmentIndex];
+    if (index >= segment.startIndex) {
+      const span = segment.cellAt(index - segment.startIndex);
+      return { segmentIndex, start: span.column - 1, end: span.column - 1 + span.width };
     }
   }
 
-  const firstSegment = segments[0];
+  return { segmentIndex: 0, start: 0, end: 0 };
+}
+
+function segmentCellCount(segment: PhysicalLineSegment): number {
+  if (segment.textLength === 0) return 0;
+  const lastSpan = segment.cellAt(segment.textLength - 1);
+  return lastSpan.column - 1 + lastSpan.width;
+}
+
+/** Maps a match in a logical line's text to the cells `Terminal.select` expects. */
+function resolveMatch(
+  segments: PhysicalLineSegment[],
+  startIndex: number,
+  endIndex: number
+): TerminalSearchMatch {
+  const first = resolveCellPosition(segments, startIndex);
+  const last = resolveCellPosition(segments, endIndex - 1);
+  let length = last.end - first.start;
+  for (let index = first.segmentIndex; index < last.segmentIndex; index += 1) {
+    length += segmentCellCount(segments[index]);
+  }
+
   return {
-    row: firstSegment?.row ?? 0,
-    col: 0,
-    length: 0,
+    row: segments[first.segmentIndex]?.row ?? 0,
+    col: first.start,
+    length,
   };
 }
 
@@ -93,12 +122,9 @@ export function collectTerminalSearchMatches(
       const matchIndex = haystack.indexOf(normalizedQuery, fromIndex);
       if (matchIndex === -1) break;
 
-      const start = resolveMatchStart(logicalLine.segments, matchIndex);
-      matches.push({
-        row: start.row,
-        col: start.col,
-        length: query.length,
-      });
+      matches.push(
+        resolveMatch(logicalLine.segments, matchIndex, matchIndex + normalizedQuery.length)
+      );
 
       fromIndex = matchIndex + Math.max(1, normalizedQuery.length);
     }

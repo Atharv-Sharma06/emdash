@@ -1,4 +1,4 @@
-import type { ILink } from '@xterm/xterm';
+import { Terminal, type ILink } from '@xterm/xterm';
 import { describe, expect, it } from 'vitest';
 import {
   ActivationModifierTracker,
@@ -7,6 +7,7 @@ import {
   isPrimaryMouseButton,
 } from '@core/features/terminals/api/browser/pty/file-link-provider';
 import { findFileLinks } from '@core/features/terminals/browser/pty/file-link-detection';
+import { getTerminalLinkAtBufferCell } from '@core/features/terminals/browser/pty/terminal-context-link';
 
 class MockBufferLine {
   constructor(
@@ -25,6 +26,20 @@ function makeBuffer(lines: MockBufferLine[]) {
       return lines[index];
     },
   };
+}
+
+async function withTerminal(
+  text: string,
+  run: (buffer: Terminal['buffer']['active']) => void,
+  cols = 80
+): Promise<void> {
+  const terminal = new Terminal({ cols, rows: 10 });
+  try {
+    await new Promise<void>((resolve) => terminal.write(text, resolve));
+    run(terminal.buffer.active);
+  } finally {
+    terminal.dispose();
+  }
 }
 
 describe('file link provider', () => {
@@ -95,6 +110,78 @@ describe('file link provider', () => {
     ]);
 
     expect(findFileLinks(buffer, 3)).toEqual([]);
+  });
+
+  // 修 and 改 are one UTF-16 unit but two cells each, so the path starts at column 6.
+  it('maps path columns through wide characters', async () => {
+    await withTerminal('修改 src/foo.ts', (buffer) => {
+      expect(findFileLinks(buffer, 1)).toEqual([
+        {
+          range: { start: { x: 6, y: 1 }, end: { x: 15, y: 1 } },
+          text: 'src/foo.ts',
+          isExternal: false,
+        },
+      ]);
+      expect(getTerminalLinkAtBufferCell(buffer, 1, 4)).toBeNull();
+      expect(getTerminalLinkAtBufferCell(buffer, 1, 6)).toBe('src/foo.ts');
+      expect(getTerminalLinkAtBufferCell(buffer, 1, 15)).toBe('src/foo.ts');
+    });
+  });
+
+  // 🔧 is two UTF-16 units but one cell, so the path starts at column 3.
+  it('maps path columns through astral characters', async () => {
+    await withTerminal('🔧 src/foo.ts', (buffer) => {
+      expect(findFileLinks(buffer, 1)).toEqual([
+        {
+          range: { start: { x: 3, y: 1 }, end: { x: 12, y: 1 } },
+          text: 'src/foo.ts',
+          isExternal: false,
+        },
+      ]);
+    });
+  });
+
+  // A combining mark with nothing to join gets its own zero-width cell, still one column.
+  it('maps path columns after a zero-width cell', async () => {
+    await withTerminal('́x src/foo.ts', (buffer) => {
+      expect(findFileLinks(buffer, 1)).toEqual([
+        {
+          range: { start: { x: 4, y: 1 }, end: { x: 13, y: 1 } },
+          text: 'src/foo.ts',
+          isExternal: false,
+        },
+      ]);
+    });
+  });
+
+  it('maps soft-wrapped path columns through wide characters', async () => {
+    await withTerminal(
+      '修改修改修改修改 src/renderer/foo.ts',
+      (buffer) => {
+        const expected = [
+          {
+            range: { start: { x: 18, y: 1 }, end: { x: 16, y: 2 } },
+            text: 'src/renderer/foo.ts',
+            isExternal: false,
+          },
+        ];
+        expect(findFileLinks(buffer, 1)).toEqual(expected);
+        expect(findFileLinks(buffer, 2)).toEqual(expected);
+      },
+      20
+    );
+  });
+
+  it('maps hard line break path continuations through wide characters', async () => {
+    await withTerminal('修改 src/main/core/\r\n  conversations/impl.ts', (buffer) => {
+      const text = 'src/main/core/conversations/impl.ts';
+      expect(findFileLinks(buffer, 1)).toEqual([
+        { range: { start: { x: 6, y: 1 }, end: { x: 19, y: 1 } }, text, isExternal: false },
+      ]);
+      expect(findFileLinks(buffer, 2)).toEqual([
+        { range: { start: { x: 3, y: 2 }, end: { x: 23, y: 2 } }, text, isExternal: false },
+      ]);
+    });
   });
 
   it('classifies absolute and home-relative paths as external', () => {
