@@ -22,6 +22,9 @@ import {
  *   `http://localhost:30` as port 30 next to port 3000, or `http://localhost` as port 80.
  * - a URL waiting at the end of one read for whitespace was lost when the next read carried more
  *   output than the detector's buffer holds, since the buffer was trimmed before it was scanned.
+ * - tmux drawing elsewhere (its status line, another pane) or scrolling a full pane in the middle
+ *   of a URL ended it at the cursor movement, so its first part was reported as a server, even
+ *   though tmux put the cursor back on the cell right after it.
  */
 
 const word = fc.stringMatching(/^[A-Za-z0-9_~-]{1,6}$/);
@@ -74,6 +77,16 @@ const suffix = fc.oneof(
 const fillers = fc.oneof(
   fc.constant(['.', '.', '.']),
   fc.array(fc.oneof(control, transparent, fc.constant('.')), { maxLength: 3 })
+);
+// tmux drawing elsewhere (its status line here) and putting the cursor back on the cell where the
+// pane's output stopped, in the shapes tmux 3.4 writes.
+const redrawElsewhere = fc.constantFrom(
+  (back: string) =>
+    `\x1b[?25l\x1b[30m\x1b[42m\x1b[24;1H[0] 0:node*  12:34\x1b(B\x1b[m\x1b[?12l\x1b[?25h${back}`,
+  (back: string) => `\x1b[30m\x1b[42m\x1b[24d[0] 0:bash*\x1b(B\x1b[m${back}`,
+  (back: string) =>
+    `\x1b[?2026h\x1b[?25l\x1b[24;1H\x1b[K[0] 0:vite\x1b(B\x1b[m\x1b[?25h${back}\x1b[?2026l`,
+  (back: string) => `\x1b[?25l\x1b[24;1H[0]\x1b[?25h\x1b[5 q${back}\x1b]12;rgb:80/00/00\x07`
 );
 // More than the detector keeps between chunks (4096 characters).
 const buildOutput = 'built assets/chunk-0123456789.js\n'.repeat(160);
@@ -171,6 +184,74 @@ describe('terminal preview URL detection properties', () => {
               },
             ]);
           }
+        }
+      )
+    );
+  });
+
+  it('reports the full URL once when tmux draws elsewhere and comes back anywhere inside it', () => {
+    fc.assert(
+      fc.property(
+        url,
+        prefix,
+        suffix,
+        redrawElsewhere,
+        fc.nat(),
+        fc.boolean(),
+        (u, before, after, redraw, splitSeed, ownRead) => {
+          const text = `${u.scheme}://${u.host.text}:${u.port}/${u.path.join('/')}${u.query}`;
+          const expected = new URL(text);
+          // After the scheme name and strictly inside the URL, so the redraw always divides it.
+          const split = 4 + (splitSeed % (text.length - 4));
+          const head = `${before}${text.slice(0, split)}`;
+          // Every character of the prefixes and URLs is one UTF-16 unit and takes one cell.
+          const back = redraw(`\x1b[3;${head.length + 1}H`);
+          const tail = `${text.slice(split)}${after || '\n'}`;
+
+          const detected = detectChunks(
+            ownRead ? [`\x1b[3;1H${head}`, back, tail] : [`\x1b[3;1H${head}${back}${tail}`]
+          );
+
+          expect(detected).toEqual([
+            {
+              protocol: `${u.scheme}:`,
+              host: u.host.reported,
+              port: u.port,
+              urlPath: `${expected.pathname}${expected.search}`,
+            },
+          ]);
+        }
+      )
+    );
+  });
+
+  it('never continues a URL with text drawn after the cursor moves to another cell', () => {
+    fc.assert(
+      fc.property(
+        url,
+        prefix,
+        fc.integer({ min: 1, max: 40 }),
+        fc.integer({ min: 1, max: 200 }),
+        word,
+        (u, before, row, column, other) => {
+          const text = `${u.scheme}://${u.host.text}:${u.port}/${u.path.join('/')}${u.query}`;
+          const expected = new URL(text);
+          fc.pre(row !== 3 || column !== before.length + text.length + 1);
+
+          const detected = detectChunks([
+            `\x1b[3;1H${before}${text}`,
+            `\x1b[?25l\x1b[24;1H[0] 0:bash*\x1b[?25h\x1b[${row};${column}H`,
+            `${other}\n`,
+          ]);
+
+          expect(detected).toEqual([
+            {
+              protocol: `${u.scheme}:`,
+              host: u.host.reported,
+              port: u.port,
+              urlPath: `${expected.pathname}${expected.search}`,
+            },
+          ]);
         }
       )
     );

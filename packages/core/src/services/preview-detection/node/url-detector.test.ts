@@ -1,4 +1,5 @@
 import { StringDecoder } from 'node:string_decoder';
+import { GROWTH_TEST_TIMEOUT_MS, LINEAR_GROWTH_LIMIT, measureGrowth } from '@emdash/shared/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PROBE_FAST_INTERVAL_MS,
@@ -310,6 +311,233 @@ describe('URLs split across output chunks', () => {
     expect(detected).toHaveLength(1);
   });
 
+  // Raw tmux 3.4 reads. tmux positions every line it draws, so the cursor column is known, and it
+  // puts the cursor back on the exact cell where the pane's output stopped after drawing elsewhere.
+  const url5173 = { protocol: 'http:', host: 'localhost', port: 5173, urlPath: '/app/' };
+  const statusLine =
+    '\x1b[30m\x1b[42m\x1b[24;1H[0] 0:node*                        "vm" 12:34 11-Dec-26\x1b(B\x1b[m';
+  const tmuxReturns: [string, string][] = [
+    ['a status line redraw', `\x1b[?25l${statusLine}\x1b[?12l\x1b[?25h\x1b[4;31H`],
+    ['a redraw while the pane hides its cursor', `${statusLine}\x1b[4;31H`],
+    ['a redraw that only changes rows first', `\x1b[?25l\x1b[24d${statusLine}\x1b[?25h\x1b[4;31H`],
+    ['synchronized output', `\x1b[?2026h\x1b[?25l${statusLine}\x1b[?25h\x1b[4;31H\x1b[?2026l`],
+    ['a cursor shape', `\x1b[?25l${statusLine}\x1b[?25h\x1b[5 q\x1b[4;31H`],
+    ['a cursor colour', `\x1b[?25l${statusLine}\x1b[?25h\x1b[4;31H\x1b]12;rgb:80/00/00\x07`],
+  ];
+
+  it.each(tmuxReturns)('continues a URL around %s', (_case, redraw) => {
+    for (const reads of [
+      ['\x1b[4;1H  Local:   http://localhost:51', redraw, '73/app/\r\n'],
+      [`\x1b[4;1H  Local:   http://localhost:51${redraw}73/app/\r\n`],
+    ]) {
+      const { pty, detected, stop } = detectorHarness();
+      for (const read of reads) {
+        pty.emitData(read);
+        vi.advanceTimersByTime(10);
+      }
+      expect(detected).toEqual([url5173]);
+      vi.runAllTimers();
+      expect(detected).toEqual([url5173]);
+      stop();
+    }
+  });
+
+  it('continues a URL cut before its port', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('\x1b[4;1H  Local:   http://localhost');
+    pty.emitData(`\x1b[?25l${statusLine}\x1b[?25h\x1b[4;28H`);
+    pty.emitData(':5173/app/\r\n');
+    expect(detected).toEqual([url5173]);
+  });
+
+  it('continues a URL in a full pane, where tmux scrolls before printing the rest', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('\x1b[1;5r\x1b[5;1H  - Local:   http://localhost:500');
+    vi.advanceTimersByTime(30);
+    pty.emitData('\x1b[1;5r\x1b[5;1H\n\x1b[4;34H5/app/\r\n\x1b[K\x1b[1;6r\x1b[5;1H');
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 5005, urlPath: '/app/' },
+    ]);
+  });
+
+  it('continues a URL in a pane that is not the active one', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData(
+      '\x1b[H  \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b(B\x1b[m:   \x1b[36mhttp://localhost:' +
+        '\x1b[1m5000\x1b(B\x1b[m\x1b[36m/\x1b[60C\x1b(B\x1b[m'
+    );
+    vi.advanceTimersByTime(10);
+    pty.emitData('\x1b[37G\x1b[36mapp/\x1b[56C\x1b(B\x1b[m');
+    vi.runAllTimers();
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 5000, urlPath: '/app/' },
+    ]);
+  });
+
+  it.each([
+    [
+      'a new window',
+      '\x1b[?25l\x1b[H\x1b[K\r\n\x1b[K\x1b[30m\x1b[42m\r\n[0] 0:bash- 1:bash*\x1b(B\x1b[m\x1b[?12l\x1b[?25h\x1b[1;1H',
+      'dev@box:~/app$ ',
+    ],
+    [
+      'another pane',
+      '\x1b[?25l\x1b[40C│\x1b[2;81H│\x1b(B\x1b[m\x1b[30m\x1b[42m\r\n[0] 0:bash*\x1b(B\x1b[m\x1b[?25h\x1b[24;82H',
+      '[api] GET /health 200 3ms\x1b[25;82H',
+    ],
+  ])('does not continue a URL with text the cursor moves to after %s', (_case, redraw, after) => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('\x1b[3;1H  - Local:   http://localhost:5000/app/');
+    vi.advanceTimersByTime(9);
+    pty.emitData(redraw);
+    vi.advanceTimersByTime(4);
+    pty.emitData(after);
+    vi.runAllTimers();
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 5000, urlPath: '/app/' },
+    ]);
+  });
+
+  it('does not continue a URL with a spinner drawn right after it', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('\x1b[24;82H  ➜  Local:   http://localhost:9000/app/\x1b[H');
+    vi.advanceTimersByTime(10);
+    pty.emitData('\x1b[24;122H⠼ Starting dev server\x1b[K');
+    vi.runAllTimers();
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 9000, urlPath: '/app/' },
+    ]);
+  });
+
+  it('reports a URL the cursor jumps away from by the hold limit, without text from elsewhere', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('\x1b[3;1Hhttp://localhost:5173/\x1b[5;1HCompiling...');
+    expect(detected).toEqual([]);
+    vi.advanceTimersByTime(2 * URL_SETTLE_MS);
+    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 5173, urlPath: '/' }]);
+    vi.runAllTimers();
+    expect(detected).toHaveLength(1);
+  });
+
+  // Other output drawn on another row, at the column right after the URL: tmux and GNU screen
+  // with stacked panes, and vim's ruler.
+  it.each([
+    [
+      'a stacked tmux pane',
+      [
+        '\x1b[19;1H  - Local:   http://localhost:5048/app/',
+        '\x1b[1;19r\x1b[19;1H\n\x1b[K\x1b[1;40r\x1b[19;1H',
+        '\x1b[28;40H0\x1b[19;1H',
+      ],
+      { port: 5048, urlPath: '/app/' },
+    ],
+    [
+      'a stacked tmux pane printing digits',
+      [
+        '\x1b[19;1H   - Local:        http://localhost:3000',
+        '\x1b[1;19r\x1b[19;1H\n\x1b[K\x1b[1;40r\x1b[19;1H',
+        '\x1b[28;41H1\x1b[19;1H',
+        '\x1b[28;42H2\x1b[19;1H',
+      ],
+      { port: 3000, urlPath: '/' },
+    ],
+    [
+      'a GNU screen region',
+      ['\x1b[16;1H   - Local:        http://localhost:3015', '\x1b[21;41H0\x1b[16;41H'],
+      { port: 3015, urlPath: '/' },
+    ],
+    [
+      "vim's ruler",
+      [
+        '\x1b[?25l\x1b[1;23r\x1b[23;1H\r\n\x1b[1;24r\x1b[23;1Hsee http://localhost:8135/r/35' +
+          '\x1b[24;31H\x1b[K\x1b[24;31H14,1\x1b[11C7%\x1b[1;1H\x1b[?25h',
+      ],
+      { port: 8135, urlPath: '/r/35' },
+    ],
+  ])('does not continue a URL with text drawn on another row by %s', (_case, reads, url) => {
+    const { pty, detected } = detectorHarness();
+    for (const read of reads) {
+      pty.emitData(read);
+      vi.advanceTimersByTime(5);
+    }
+    vi.runAllTimers();
+    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', ...url }]);
+  });
+
+  it('continues a URL whose cursor return was cut across reads', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData(
+      '\x1b[4;1H  Local:   http://localhost:51\x1b[?25l\x1b[24;1H[0] 0:node*\x1b[?25h\x1b[4;3'
+    );
+    pty.emitData('1H73/app/\r\n');
+    expect(detected).toEqual([url5173]);
+  });
+
+  it('gives a URL drawn while the cursor is away its own time to complete', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('\x1b[3;1HLocal: http://localhost:5173/\x1b[10;1HOther: ');
+    vi.advanceTimersByTime(90);
+    pty.emitData('http://localhost:3');
+    vi.advanceTimersByTime(90);
+    pty.emitData('0');
+    vi.advanceTimersByTime(30);
+    pty.emitData('00/\r\n');
+    vi.runAllTimers();
+    expect(detected).toEqual([
+      { protocol: 'http:', host: 'localhost', port: 5173, urlPath: '/' },
+      { protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' },
+    ]);
+  });
+
+  it('stops reporting when disposed by onDetected while the cursor comes back', () => {
+    const pty = fakePty();
+    const detected: DetectedPreviewUrl[] = [];
+    const stop = wireTerminalUrlDetector({
+      pty,
+      probeLocalPorts: false,
+      onDetected: (server) => {
+        detected.push(server);
+        stop();
+      },
+    });
+    pty.emitData(
+      '\x1b[3;1Hhttp://localhost:51\x1b[24;1Hhttp://localhost:4000/ \x1b[3;20H73/' +
+        '\x1b[5;1Hhttp://localhost:6\x1b[24;1Hhttp://localhost:7000/ \x1b[5;19H'
+    );
+    vi.runAllTimers();
+    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 4000, urlPath: '/' }]);
+  });
+
+  it('reports a URL drawn by a full tmux redraw', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData(
+      '\x1b[?25l\x1b[H  Local:   http://localhost:5173/app/\x1b[K\r\n\x1b[K\r\n' +
+        '\x1b[30m\x1b[42m\r\n[0] 0:node*\x1b(B\x1b[m\x1b[?12l\x1b[?25h\x1b[2;1H'
+    );
+    expect(detected).toEqual([url5173]);
+  });
+
+  it.each(['\x1b[?25h', '\x1b[?2026l', '\x1b[2 q'])(
+    'ends a URL at %j once more text follows',
+    (control) => {
+      const { pty, detected } = detectorHarness();
+      pty.emitData(`http://localhost:5173/${control}`);
+      pty.emitData('Compiling...\n');
+      expect(detected).toEqual([
+        { protocol: 'http:', host: 'localhost', port: 5173, urlPath: '/' },
+      ]);
+    }
+  );
+
+  it('keeps a spinner that hides the cursor across reads in line', () => {
+    const { pty, detected } = detectorHarness();
+    pty.emitData('\x1b[?25l⠋ starting\r\x1b[K  Local:   http://localhost:30');
+    vi.advanceTimersByTime(10);
+    pty.emitData('00/\r\n');
+    pty.emitData('\x1b[?25h');
+    expect(detected).toEqual([{ protocol: 'http:', host: 'localhost', port: 3000, urlPath: '/' }]);
+  });
+
   it.each([
     '\x1b(B',
     '\x1b(0',
@@ -513,6 +741,43 @@ describe('URLs split across output chunks', () => {
     expect(onDetected).toHaveBeenCalledTimes(1);
     expect(portProbe).not.toHaveBeenCalled();
   });
+});
+
+describe('cursor tracking cost', () => {
+  // Times the same read shape at N and 8N: linear work grows about 8x, quadratic about 64x.
+  it.each([
+    ['cursor hides', (size: number) => '\x1b[?25l.'.repeat(size / 7)],
+    ['one long private mode', (size: number) => `\x1b[?${'25;'.repeat(size / 3)}h`],
+    [
+      'cursor moves after a URL',
+      (size: number) => `\r\nhttp://localhost:3000${'\x1b[5;5Hx'.repeat(size / 7)}`,
+    ],
+    ['cursor moves after plain text', (size: number) => `\r\n${'x\x1b[5;5H'.repeat(size / 7)}`],
+    [
+      'cursor moves after a run of schemes',
+      (size: number) =>
+        `\x1b[1;1H${`${'http:'.repeat(51)}!${'\x1b[C'.repeat(128)}`.repeat(Math.ceil(size / 640))}`,
+    ],
+  ])(
+    'reads %s in linear time',
+    (_shape, read) => {
+      const growth = measureGrowth(
+        (size) => {
+          const pty = fakePty();
+          const stop = wireTerminalUrlDetector({
+            pty,
+            probeLocalPorts: false,
+            onDetected: () => {},
+          });
+          pty.emitData(read(size));
+          stop();
+        },
+        { size: 7_000 }
+      );
+      expect(growth.ratio, JSON.stringify(growth)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    },
+    GROWTH_TEST_TIMEOUT_MS
+  );
 });
 
 describe('adaptive probe cadence', () => {
