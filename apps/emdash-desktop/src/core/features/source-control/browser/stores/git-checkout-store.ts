@@ -111,6 +111,7 @@ export class GitCheckoutStore {
       remotesLoading: computed,
       aheadCount: computed,
       behindCount: computed,
+      upstreamRemote: computed,
       headTrackingSnapshot: computed,
       branchName: computed,
       headOid: computed,
@@ -292,6 +293,18 @@ export class GitCheckoutStore {
       head.upstream.tracking.kind === 'resolved'
       ? head.upstream.tracking.behind
       : 0;
+  }
+
+  /**
+   * The remote the current branch tracks, as `branch.<name>.remote` names it; null when the
+   * branch tracks a local branch or nothing. The setting can also hold a URL, so the value
+   * is not always the name of a configured remote.
+   */
+  get upstreamRemote(): string | null {
+    const head = this.head;
+    return head && head.kind !== 'detached' && head.upstream.kind === 'remote'
+      ? head.upstream.remote
+      : null;
   }
 
   get headTrackingSnapshot(): {

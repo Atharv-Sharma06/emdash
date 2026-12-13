@@ -243,7 +243,9 @@ const taskScopeImplementation = {
       ),
     execute: () => {
       const repository = getGitRepositoryStore(params.projectId);
-      if (repository) void runGitFetch(repository);
+      if (!repository) return;
+      const git = getTaskGitCheckoutStore(params.projectId, params.taskId);
+      void runGitFetch(repository, git?.upstreamRemote ?? null);
     },
   }),
   'task.gitPull': (params) => ({

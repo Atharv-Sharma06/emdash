@@ -7,8 +7,23 @@ import {
 } from '@core/features/source-control/api/git-error-messages';
 import type { GitCheckoutStore } from '../../browser/stores/git-checkout-store';
 
-export async function runGitFetch(repository: GitRepositoryStore) {
-  const result = await repository.fetchRemote();
+/**
+ * Fetches the base remote and, when the current branch tracks another configured remote,
+ * that remote too. Ahead and behind are counted against the branch's own upstream, which
+ * a fetch of the base remote does not refresh for a branch published to another remote.
+ */
+export async function runGitFetch(repository: GitRepositoryStore, upstreamRemote: string | null) {
+  const base = await repository.fetchRemote();
+  // Checked after the base fetch, which loads the remote list when it was missing. The
+  // upstream is fetched only by remote name: `branch.<name>.remote` can also hold a URL.
+  const tracked =
+    upstreamRemote !== null &&
+    upstreamRemote !== repository.baseRemote?.name &&
+    repository.remotes.some((remote) => remote.name === upstreamRemote)
+      ? await repository.fetchRemote(undefined, { remote: upstreamRemote })
+      : null;
+  // The first failure is the one reported.
+  const result = base.success && tracked !== null ? tracked : base;
   if (!result.success) {
     toast.error(`Failed to fetch remote changes: ${formatFetchErrorDetail(result.error)}`);
   }

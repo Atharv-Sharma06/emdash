@@ -14,7 +14,7 @@ export function useGitActions(projectId: string, taskId: string) {
   const isPublished = git.isPublished;
 
   const gitFetchMutation = useMutation({
-    mutationFn: () => runGitFetch(repository),
+    mutationFn: () => runGitFetch(repository, git.upstreamRemote),
   });
 
   const gitPullMutation = useMutation({

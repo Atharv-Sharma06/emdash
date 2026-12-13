@@ -229,6 +229,48 @@ describe('GitCheckoutStore', () => {
     store.dispose();
   });
 
+  it('names the remote the current branch tracks', async () => {
+    headState.set(
+      head('feature', {
+        kind: 'remote',
+        remote: 'fork',
+        mergeRef: localBranchRefSchema.parse('refs/heads/feature'),
+        tracking: { kind: 'unresolved' },
+      })
+    );
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+    await waitFor(() => store.branchName === 'feature');
+
+    // Read from the branch config, so it is known before the remote was ever fetched.
+    expect(store.upstreamRemote).toBe('fork');
+    store.dispose();
+  });
+
+  it.each<[string, CheckoutHeadState]>([
+    ['a branch without an upstream', head('feature', { kind: 'none' })],
+    [
+      'a branch that tracks a local branch',
+      head('feature', {
+        kind: 'local',
+        mergeRef: localBranchRefSchema.parse('refs/heads/main'),
+        tracking: { kind: 'unresolved' },
+      }),
+    ],
+    [
+      'a detached head',
+      { kind: 'detached', shortHash: '1234567', oid: '1234567890123456789012345678901234567890' },
+    ],
+  ])('names no upstream remote for %s', async (_description, checkoutHead) => {
+    headState.set(checkoutHead);
+    const store = new GitCheckoutStore('project-1', 'workspace-1', '/repo');
+    store.start();
+    await waitFor(() => store.hasData);
+
+    expect(store.upstreamRemote).toBeNull();
+    store.dispose();
+  });
+
   it('does not treat a local upstream as a published branch', async () => {
     headState.set(
       head('main', {
