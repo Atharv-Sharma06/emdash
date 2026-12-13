@@ -568,6 +568,21 @@ describe('TaskManagerStore lifecycle', () => {
     manager.dispose();
   });
 
+  it('returns a created Task to idle when live Project access drops before provisioning', async () => {
+    const manager = makeTaskManager();
+    const provision = vi.spyOn(manager, 'provisionTask');
+    mocks.createTask.mockImplementationOnce(async () => {
+      hostState = { kind: 'degraded', situation: 'checking', recovery: 'automatic' };
+      return ok({ task: makeTask() });
+    });
+
+    await manager.createTask(createParams);
+
+    expect(provision).toHaveResolvedWith({ kind: 'deferred', reason: 'host-unavailable' });
+    expect(manager.tasks.get('task-1')).toMatchObject({ state: 'unprovisioned', phase: 'idle' });
+    manager.dispose();
+  });
+
   it('archives an active Task even when script and session cleanup cannot reach the host', async () => {
     const manager = makeTaskManager();
     const task = makeTask();

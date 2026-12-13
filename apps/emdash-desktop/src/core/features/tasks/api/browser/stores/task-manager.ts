@@ -495,6 +495,13 @@ export class TaskManagerStore {
       return { kind: 'active', disposition: 'already-active' };
     }
     if (!this.host.requireLive().success) {
+      // createTask pre-sets 'provision'. No provision is in flight here, so fall back to 'idle'
+      // and let the activation coordinator retry once live Project access returns.
+      if (knownTask && isUnprovisioned(knownTask) && knownTask.phase === 'provision') {
+        runInAction(() => {
+          knownTask.phase = 'idle';
+        });
+      }
       return { kind: 'deferred', reason: 'host-unavailable' };
     }
 
