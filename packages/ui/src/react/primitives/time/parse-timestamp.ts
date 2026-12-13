@@ -1,3 +1,7 @@
+// A `-hh:mm` / `-hhmm` offset ends the string right after the time, e.g. `11:20:30.081-05:00`.
+// `-` can't be searched for like `+`: it also separates date parts (`03-04-2026` ends in a year).
+const TRAILING_NEGATIVE_OFFSET = /:\d{2}(?:\.\d+)?\s?-\d{2}:?\d{2}$/;
+
 /**
  * Parse a timestamp coming from the app's persistence or API layers.
  *
@@ -7,7 +11,7 @@
  * before parsing. Dropping this silently corrupts displayed times by the local
  * UTC offset.
  *
- * Strings that already carry timezone information (`Z` or a `+hh:mm` offset)
+ * Strings that already carry timezone information (`Z` or a `±hh:mm` offset)
  * are parsed as-is.
  */
 export function parseTimestamp(input: string | number | Date): Date | null {
@@ -20,7 +24,8 @@ export function parseTimestamp(input: string | number | Date): Date | null {
   const raw = String(input).trim();
   if (!raw) return null;
 
-  const normalized = raw.includes('Z') || raw.includes('+') ? raw : raw.replace(' ', 'T') + 'Z';
+  const hasZone = raw.includes('Z') || raw.includes('+') || TRAILING_NEGATIVE_OFFSET.test(raw);
+  const normalized = hasZone ? raw : raw.replace(' ', 'T') + 'Z';
   const d = new Date(normalized);
   return Number.isNaN(d.getTime()) ? null : d;
 }

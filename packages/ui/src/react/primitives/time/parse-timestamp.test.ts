@@ -19,6 +19,14 @@ describe('parseTimestamp', () => {
     expect(date!.toISOString()).toBe('2026-03-04T14:20:30.000Z');
   });
 
+  it('respects explicit negative UTC offsets', () => {
+    // `withColon` is the shape a self-hosted GitLab west of UTC sends for `created_at`.
+    const withColon = parseTimestamp('2026-03-04T11:20:30.081-05:00');
+    const withoutColon = parseTimestamp('2026-03-04T08:20:30-0800');
+    expect(withColon?.toISOString()).toBe('2026-03-04T16:20:30.081Z');
+    expect(withoutColon?.toISOString()).toBe('2026-03-04T16:20:30.000Z');
+  });
+
   it('passes through Date instances unchanged', () => {
     const input = new Date('2026-03-04T16:20:30Z');
     expect(parseTimestamp(input)).toBe(input);

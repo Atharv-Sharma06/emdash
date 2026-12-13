@@ -61,7 +61,7 @@ describe('parseTimestamp (property)', () => {
       fc.property(
         zones,
         parts,
-        fc.constantFrom('Z', '+00:00', '+05:30', '+13:45'),
+        fc.constantFrom('Z', '+00:00', '+05:30', '+13:45', '-05:00', '-03:30', '-0800'),
         (zone, p, suffix) => {
           process.env.TZ = zone;
           const iso = `${bare(p).replace(' ', 'T')}${suffix}`;
