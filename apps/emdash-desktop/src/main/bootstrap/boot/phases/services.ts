@@ -141,6 +141,7 @@ import { agentStatusService } from '@main/core/agent-status/agent-status-service
 import { appService } from '@main/core/app/service';
 import {
   createFileSearchRuntime,
+  hostReadinessFromAvailability,
   searchFileSearchRoot,
 } from '@main/core/file-search/runtime-client';
 import { GitRepositoryFetchService } from '@main/core/git/repository/fetch-service';
@@ -266,11 +267,9 @@ export async function bootServices(
   });
   const fileSearchRuntime = createFileSearchRuntime(runtimes, {
     getSearchExclusions: async () => (await appSettingsService.get('files')).searchExclude,
-    hostReadiness: {
-      ready: (host) => peek(desktopRuntimes.hostAvailability.state(host)).kind === 'ready',
-      onReady: (listener) =>
-        infrastructure.hosts.onReady((connectionId) => listener(hostRef('remote', connectionId))),
-    },
+    hostReadiness: hostReadinessFromAvailability((host) =>
+      desktopRuntimes.hostAvailability.state(host)
+    ),
   });
   const handleFileSearchSettingsChanged = (key: AppSettingsKey) => {
     if (key === 'files') void fileSearchRuntime.refreshExclusions();

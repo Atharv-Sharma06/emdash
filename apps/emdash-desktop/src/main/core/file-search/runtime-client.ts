@@ -1,5 +1,5 @@
 import { normalizeExclusionPatterns } from '@emdash/core/primitives/exclusion-policy/api';
-import { hostRefEquals, type HostRef } from '@emdash/core/primitives/host/api';
+import type { HostRef } from '@emdash/core/primitives/host/api';
 import {
   encodeResourceUri,
   hostFileRef,
@@ -15,7 +15,9 @@ import {
 } from '@emdash/core/runtimes/file-search/api';
 import type { HostRuntimesClient, RuntimeBroker } from '@emdash/core/services/runtime-broker/api';
 import type { Unsubscribe } from '@emdash/shared';
+import { createScope } from '@emdash/shared/concurrency';
 import { WireError } from '@emdash/wire/rpc';
+import { observe, peek, type Readable } from '@emdash/wire/state';
 import { nativePathFromHost, resolveRelativePath } from '@core/primitives/desktop-runtime/api';
 import type { WorkspaceFileHit } from '@core/primitives/search/api';
 import { log } from '@main/lib/logger';
@@ -31,10 +33,39 @@ export type FileSearchRuntimeOptions = {
    */
   hostReadiness?: {
     ready(host: HostRef): boolean;
-    /** Calls `listener` each time a Host becomes ready. */
-    onReady(listener: (host: HostRef) => void): Unsubscribe;
+    /** Calls `listener` each time `host` becomes ready, until unsubscribed. */
+    onReady(host: HostRef, listener: () => void): Unsubscribe;
   };
 };
+
+/**
+ * Host readiness read from Host availability, which reports every return to ready. A Host that
+ * re-checks its connection and keeps it (Retry, resume) gets no new attachment, so attachment
+ * events miss that return.
+ */
+export function hostReadinessFromAvailability(
+  availability: (host: HostRef) => Readable<{ kind: string }>
+): NonNullable<FileSearchRuntimeOptions['hostReadiness']> {
+  return {
+    ready: (host) => peek(availability(host)).kind === 'ready',
+    onReady: (host, listener) => {
+      const scope = createScope({ label: 'file-search-host-ready' });
+      const state = availability(host);
+      let wasReady = peek(state).kind === 'ready';
+      observe(
+        state,
+        (snapshot) => {
+          const isReady = snapshot.value.kind === 'ready';
+          // Disposal releases the observer asynchronously; report nothing once unsubscribed.
+          if (isReady && !wasReady && !scope.disposed) listener();
+          wasReady = isReady;
+        },
+        { scope }
+      );
+      return () => void scope.dispose();
+    },
+  };
+}
 
 /** How an attach attempt ended. `unavailable`: the Host could not serve it now; retry when ready. */
 type AttachOutcome = 'attached' | 'closed' | 'unavailable' | 'failed';
@@ -56,8 +87,8 @@ type ActiveRootEntry = {
   desiredExclusionsRevision: number;
   lease: ActiveRootLease | undefined;
   transition: Promise<void>;
-  /** The last attach found the Host unavailable; reconcile again when it is ready. */
-  waitingForHost: boolean;
+  /** Set while the last attach found the Host unavailable: ends the wait for it to be ready. */
+  hostWait: Unsubscribe | undefined;
 };
 
 export function createFileSearchRuntime(
@@ -66,14 +97,6 @@ export function createFileSearchRuntime(
 ) {
   const activeRoots = new Map<string, ActiveRootEntry>();
   let exclusionsRevision = 0;
-  // Lives as long as the runtime (app lifetime); fires on every Host ready transition.
-  options.hostReadiness?.onReady((host) => {
-    for (const [key, entry] of activeRoots) {
-      if (!entry.waitingForHost || !hostRefEquals(entry.host, host)) continue;
-      entry.waitingForHost = false;
-      void enqueueReconcile(key, entry);
-    }
-  });
 
   const acquire = async (root: HostAbsolutePath, host: HostRef): Promise<void> => {
     const key = activeRootKey(root, host);
@@ -87,7 +110,7 @@ export function createFileSearchRuntime(
         desiredExclusionsRevision: -1,
         lease: undefined,
         transition: Promise.resolve(),
-        waitingForHost: false,
+        hostWait: undefined,
       };
       activeRoots.set(key, entry);
     }
@@ -148,6 +171,7 @@ export function createFileSearchRuntime(
 
   async function reconcileEntry(key: string, entry: ActiveRootEntry): Promise<void> {
     if (entry.interests <= 0) {
+      endHostWait(entry);
       await closeCurrentLease(entry);
       if (entry.interests <= 0 && activeRoots.get(key) === entry) activeRoots.delete(key);
       return;
@@ -173,6 +197,7 @@ export function createFileSearchRuntime(
     lease.pending = attempt.then(() => {});
     const outcome = await attempt;
     if (!lease.detach && entry.lease === lease) entry.lease = undefined;
+    if (outcome === 'attached') endHostWait(entry);
     if (outcome !== 'unavailable' || entry.interests <= 0 || activeRoots.get(key) !== entry) return;
     deferUntilHostReady(key, entry);
   }
@@ -180,22 +205,27 @@ export function createFileSearchRuntime(
   /** One wait per unavailable episode; the Host's next ready transition reconciles the entry. */
   function deferUntilHostReady(key: string, entry: ActiveRootEntry): void {
     const readiness = options.hostReadiness;
-    if (!readiness) return;
-    if (readiness.ready(entry.host) && !entry.waitingForHost) {
+    if (!readiness || entry.hostWait) return;
+    entry.hostWait = readiness.onReady(entry.host, () => {
+      endHostWait(entry);
+      void enqueueReconcile(key, entry);
+    });
+    if (readiness.ready(entry.host)) {
       // Ready again already (it returned while this attach failed): one immediate retry. If that
       // fails too, wait for the next ready transition rather than retrying in a loop.
-      entry.waitingForHost = true;
-      void enqueueReconcile(key, entry).then(() => {
-        if (entry.lease?.detach) entry.waitingForHost = false;
-      });
+      void enqueueReconcile(key, entry);
       return;
     }
-    if (entry.waitingForHost) return;
-    entry.waitingForHost = true;
     log.info('File-search root lease waits for the host to become ready', {
       host: entry.host,
       root: nativePathFromHost(entry.root),
     });
+  }
+
+  /** The wait ends when the Host is ready, the lease attaches, or the last interest is released. */
+  function endHostWait(entry: ActiveRootEntry): void {
+    entry.hostWait?.();
+    entry.hostWait = undefined;
   }
 
   async function resolveDesiredExclusions(entry: ActiveRootEntry): Promise<readonly string[]> {

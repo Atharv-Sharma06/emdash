@@ -1,11 +1,25 @@
-import { hostRef, LOCAL_HOST_REF, type HostRef } from '@emdash/core/primitives/host/api';
+import {
+  hostRef,
+  hostRefEquals,
+  LOCAL_HOST_REF,
+  type HostRef,
+} from '@emdash/core/primitives/host/api';
 import { encodeResourceUri, hostFileRef } from '@emdash/core/primitives/path/api';
 import { err, ok } from '@emdash/shared';
 import { deferred } from '@emdash/shared/testing';
 import { WireError } from '@emdash/wire/rpc';
+import { cell, peek } from '@emdash/wire/state';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { hostPathFromNative, portablePath } from '@core/primitives/desktop-runtime/api';
-import { createFileSearchRuntime, searchFileSearchRoot } from './runtime-client';
+import {
+  createFaultPeer,
+  createSupervisorDriver,
+} from '@core/services/hosts/node/testing/connection-supervisor-fixture';
+import {
+  createFileSearchRuntime,
+  hostReadinessFromAvailability,
+  searchFileSearchRoot,
+} from './runtime-client';
 
 const mocks = vi.hoisted(() => ({
   client: vi.fn(),
@@ -35,18 +49,21 @@ function createRuntime(
 /** A controllable Host readiness source, as the desktop wires from Host availability. */
 function fakeHostReadiness(initiallyReady: boolean) {
   let ready = initiallyReady;
-  const listeners = new Set<(host: HostRef) => void>();
+  const waits = new Set<{ host: HostRef; listener: () => void }>();
   return {
     readiness: {
       ready: () => ready,
-      onReady: (listener: (host: HostRef) => void) => {
-        listeners.add(listener);
-        return () => listeners.delete(listener);
+      onReady: (host: HostRef, listener: () => void) => {
+        const wait = { host, listener };
+        waits.add(wait);
+        return () => waits.delete(wait);
       },
     },
+    /** The subscriptions still waiting for a Host. */
+    waits,
     becomeReady(host: HostRef) {
       ready = true;
-      for (const listener of listeners) listener(host);
+      for (const wait of [...waits]) if (hostRefEquals(wait.host, host)) wait.listener();
     },
   };
 }
@@ -218,6 +235,18 @@ describe('file-search runtime client', () => {
       expect(mocks.detach).toHaveBeenCalledOnce();
     });
 
+    it('stops waiting once an immediate retry attaches the lease', async () => {
+      const host = fakeHostReadiness(true);
+      const runtime = createRuntime(host.readiness);
+      const root = hostPathFromNative('/repo');
+      mocks.client.mockResolvedValueOnce(unavailable);
+
+      await runtime.acquireRoot(root, remoteHost);
+      await settle();
+      expect(mocks.attach).toHaveBeenCalledOnce();
+      expect(host.waits.size).toBe(0);
+    });
+
     it('does not retry in a loop when the host reports ready but still refuses', async () => {
       const host = fakeHostReadiness(true);
       const runtime = createRuntime(host.readiness);
@@ -238,12 +267,89 @@ describe('file-search runtime client', () => {
       const root = hostPathFromNative('/repo');
       mocks.client.mockResolvedValueOnce(unavailable);
       await runtime.acquireRoot(root, remoteHost);
+      expect(host.waits.size).toBe(1);
       await runtime.releaseRoot(root, remoteHost);
+      expect(host.waits.size).toBe(0);
 
       host.becomeReady(remoteHost);
       await settle();
       expect(mocks.attach).not.toHaveBeenCalled();
     });
+
+    it('reads readiness from availability: each return to ready, until unsubscribed', async () => {
+      const availability = cell<{ kind: string; slow?: true }>({ kind: 'ready' });
+      const readiness = hostReadinessFromAvailability(() => availability);
+      const becameReady = vi.fn();
+      const unsubscribe = readiness.onReady(remoteHost, becameReady);
+      expect(readiness.ready(remoteHost)).toBe(true);
+
+      // Readiness that continues is not a return to ready.
+      availability.set({ kind: 'ready', slow: true });
+      await settle();
+      expect(becameReady).not.toHaveBeenCalled();
+
+      availability.set({ kind: 'preparing' });
+      await settle();
+      expect(readiness.ready(remoteHost)).toBe(false);
+      availability.set({ kind: 'ready' });
+      await settle();
+      expect(becameReady).toHaveBeenCalledOnce();
+
+      availability.set({ kind: 'preparing' });
+      await settle();
+      availability.set({ kind: 'ready' });
+      unsubscribe();
+      await settle();
+      expect(becameReady).toHaveBeenCalledOnce();
+    });
+
+    type SupervisorDriver = ReturnType<typeof createSupervisorDriver>;
+    it.each([
+      ['an explicit Retry', (driver: SupervisorDriver) => driver.retry()],
+      [
+        'a system resume',
+        (driver: SupervisorDriver) => {
+          driver.supervisor.suspendSystem();
+          driver.supervisor.resume();
+        },
+      ],
+    ])(
+      'attaches a root acquired while the host re-checks its connection after %s',
+      async (_cause, recheck) => {
+        // Fake timers drive the supervisor's scheduling and deadlines, as in its own suites.
+        vi.useFakeTimers();
+        const peer = createFaultPeer();
+        const driver = createSupervisorDriver(peer);
+        try {
+          await driver.connect();
+          const availability = driver.supervisor.availability;
+          // As the desktop resolves a remote Host runtime: refused unless the Host is ready.
+          mocks.client.mockImplementation(async () =>
+            peek(availability).kind === 'ready'
+              ? ok({ fileSearch: { activeRoot: { state: mocks.state } } })
+              : unavailable
+          );
+          const runtime = createRuntime(hostReadinessFromAvailability(() => availability));
+
+          // The Host keeps its connection: checking, then ready again on the same generation.
+          const answerHealth = peer.stallHealth();
+          recheck(driver);
+          expect(driver.state).toEqual({ kind: 'preparing', phase: 'checking', attempt: 1 });
+          await runtime.acquireRoot(hostPathFromNative('/repo'), remoteHost);
+          expect(mocks.attach).not.toHaveBeenCalled();
+
+          answerHealth();
+          await driver.awaitUsable();
+          expect(driver.state).toEqual({ kind: 'ready', generation: 1 });
+          await vi.advanceTimersByTimeAsync(0);
+          expect(mocks.attach).toHaveBeenCalledOnce();
+        } finally {
+          await driver.dispose();
+          await peer.dispose();
+          vi.useRealTimers();
+        }
+      }
+    );
   });
 
   describe('lease reattach failures', () => {
