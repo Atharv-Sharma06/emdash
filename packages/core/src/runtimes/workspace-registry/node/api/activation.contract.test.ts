@@ -698,6 +698,74 @@ describe('workspace registry activation lifecycle', () => {
     expect(run.success && run.data.provenance === 'retry').toBe(true);
   });
 
+  it.each(['manual', 'retry'] as const)(
+    'a successful %s run clears the failure notice an activation left behind',
+    async (provenance) => {
+      const workspaceId = `ws-recovered-${provenance}`;
+      const workspacePath = await makeWorkspace(`recovered-${provenance}`, {
+        setup: '[ -f fixed ]',
+      });
+      expect((await wire.client.activateWorkspace({ workspaceId })).success).toBe(true);
+      await eventually(async () => {
+        const record = (await listRecords())[workspaceId];
+        expect(record?.runtime?.lifecycle).toEqual([
+          expect.objectContaining({ id: 'setup', status: 'failed' }),
+        ]);
+        expect(record?.runtime?.notices).toEqual([
+          expect.objectContaining({ kind: 'script-failed', script: 'setup' }),
+        ]);
+      });
+
+      // The cause is fixed and setup re-run by hand: the run never passes through the
+      // activation manager, so only observation can retire the notice.
+      await fs.writeFile(path.join(workspacePath, 'fixed'), '');
+      expect(
+        (await wire.client.runScript({ workspaceId, script: 'setup', provenance })).success
+      ).toBe(true);
+      await eventually(async () => {
+        expect((await listRecords())[workspaceId]?.runtime?.lifecycle).toEqual([
+          expect.objectContaining({ id: 'setup', status: 'succeeded', params: { provenance } }),
+        ]);
+      });
+      expect((await listRecords())[workspaceId]?.runtime?.notices).toEqual([]);
+    }
+  );
+
+  it('a success that predates the activation leaves its failure notice in place', async () => {
+    const workspacePath = await makeWorkspace('stale-success', { setup: '[ -f fixed ]' });
+    await fs.writeFile(path.join(workspacePath, 'fixed'), '');
+    await wire.client.runScript({
+      workspaceId: 'ws-stale-success',
+      script: 'setup',
+      provenance: 'manual',
+    });
+    const earlier = await scriptsWire.client.wait({ workspacePath, script: 'setup' });
+    if (!earlier.success) throw new Error('wait failed');
+    expect(earlier.data.status).toBe('succeeded');
+
+    await fs.rm(path.join(workspacePath, 'fixed'));
+    expect((await wire.client.activateWorkspace({ workspaceId: 'ws-stale-success' })).success).toBe(
+      true
+    );
+    const failedSetup = async () => {
+      const record = (await listRecords())['ws-stale-success'];
+      expect(record?.lifecycle?.previousScriptRuns?.setup).toBe(earlier.data.runId);
+      expect(record?.runtime?.lifecycle).toEqual([
+        expect.objectContaining({ id: 'setup', status: 'failed' }),
+      ]);
+      expect(record?.runtime?.notices).toEqual([
+        expect.objectContaining({ kind: 'script-failed', script: 'setup' }),
+      ]);
+    };
+    await eventually(failedSetup);
+
+    // The earlier run's settlement observed late: the activation baseline names that
+    // run, so neither the step nor the notice moves.
+    const { scriptRuns } = runtime as unknown as { scriptRuns: ScriptRunsObserver };
+    await scriptRuns.settle(workspacePath, earlier.data);
+    await failedSetup();
+  });
+
   it('uses one personal config for auto-run toggles and manual Play commands', async () => {
     const workspacePath = await makeWorkspace('personal-policy', {
       run: 'echo team > team-marker',

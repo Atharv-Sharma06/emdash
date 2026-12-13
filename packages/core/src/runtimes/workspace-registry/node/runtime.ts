@@ -288,11 +288,7 @@ export class WorkspaceRegistryRuntime {
             },
           ],
         })),
-      clearNotice: (id, script) =>
-        this.updateOverlay(id, (overlay) => ({
-          ...overlay,
-          notices: overlay.notices.filter((notice) => notice.id !== `script-failed:${script}`),
-        })),
+      clearNotice: (id, script) => this.clearScriptFailedNotice(id, script),
       resetScriptSteps: async (id, scripts) => {
         const current = this.store.get(id);
         if (!current) return;
@@ -1527,6 +1523,12 @@ export class WorkspaceRegistryRuntime {
       };
       this.store.update(updated);
       this.publish(updated);
+      // A later success clears the script's failure notice whoever started the run:
+      // activation clears its own, but manual and retry runs only land here. Kept past
+      // the previousScriptRuns guard: a run from before the activation must not clear it.
+      if (observedRun && state.status === 'succeeded') {
+        this.clearScriptFailedNotice(id, observedRun.script);
+      }
     });
   }
 
@@ -1640,6 +1642,16 @@ export class WorkspaceRegistryRuntime {
     }
     const record = this.store.get(id);
     if (record) this.publish(record, options);
+  }
+
+  /** Drops the script's failure notice; nothing is published when there is none. */
+  private clearScriptFailedNotice(id: string, script: ObservedScriptRun['script']): void {
+    const noticeId = `script-failed:${script}`;
+    if (!this.overlays.get(id)?.notices.some((notice) => notice.id === noticeId)) return;
+    this.updateOverlay(id, (overlay) => ({
+      ...overlay,
+      notices: overlay.notices.filter((notice) => notice.id !== noticeId),
+    }));
   }
 
   private async removeWorkspace(
