@@ -254,7 +254,7 @@ describe('GitLab pull request client', () => {
       data: {
         data: {
           headRefOid: 'head',
-          checks: [{ id: 'gitlab:123', status: 'COMPLETED', conclusion: 'FAILURE' }],
+          checks: [{ id: `${mr.web_url}:123`, status: 'COMPLETED', conclusion: 'FAILURE' }],
         },
       },
     });
@@ -385,6 +385,33 @@ describe('GitLab pull request client', () => {
         },
       },
     });
+  });
+
+  it('gives merge requests that share a head pipeline their own check IDs', async () => {
+    // With branch pipelines, two MRs from one source branch report the same pipeline.
+    const backport = {
+      ...mr,
+      iid: 43,
+      web_url: `${url}/-/merge_requests/43`,
+      target_branch: 'release',
+    };
+    const { client } = setup({
+      ...project,
+      '/api/v4/projects/99/merge_requests/42': { data: mr },
+      '/api/v4/projects/99/merge_requests/43': { data: backport },
+      '/api/v4/projects/99/pipelines/10/jobs': {
+        data: [{ id: 123, name: 'build', status: 'success' }],
+      },
+    });
+    const repo = await open(client);
+    const first = await repo.fetchChecks(42, new AbortController().signal);
+    const second = await repo.fetchChecks(43, new AbortController().signal);
+    if (!first.success || !second.success) throw new Error('Checks failed');
+    expect(first.data.data.checks).toMatchObject([{ name: 'build', pullRequestUrl: mr.web_url }]);
+    expect(second.data.data.checks).toMatchObject([
+      { name: 'build', pullRequestUrl: backport.web_url },
+    ]);
+    expect(second.data.data.checks[0]?.id).not.toBe(first.data.data.checks[0]?.id);
   });
 
   it('creates draft merge requests from a nested fork into the target project', async () => {

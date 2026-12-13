@@ -846,7 +846,8 @@ function mapJob(mr: MergeRequest, job: Job): PullRequestCheck {
     ['success', 'failed', 'canceled', 'skipped'].includes(job.status) ||
     (job.status === 'manual' && job.allow_failure === true);
   return {
-    id: `gitlab:${job.id}`,
+    // MRs from one source branch can share a head pipeline, so the MR URL is part of the ID.
+    id: `${mr.web_url}:${job.id}`,
     pullRequestUrl: mr.web_url,
     commitSha: mr.sha,
     name: job.name,

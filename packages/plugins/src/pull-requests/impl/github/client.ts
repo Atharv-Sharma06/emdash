@@ -997,9 +997,10 @@ function checkNodeToPullRequestCheck(
   headRefOid: string,
   index: number
 ): PullRequestCheck {
+  // PRs with the same head commit get the same checks, so the PR URL is part of the ID.
   if (node.__typename === 'CheckRun') {
     return {
-      id: `${headRefOid}:${index}:${node.name}`,
+      id: `${pullRequestUrl}:${headRefOid}:${index}:${node.name}`,
       pullRequestUrl,
       commitSha: headRefOid,
       name: node.name,
@@ -1014,7 +1015,7 @@ function checkNodeToPullRequestCheck(
     };
   }
   return {
-    id: `${headRefOid}:${index}:${node.context}`,
+    id: `${pullRequestUrl}:${headRefOid}:${index}:${node.context}`,
     pullRequestUrl,
     commitSha: headRefOid,
     name: node.context,

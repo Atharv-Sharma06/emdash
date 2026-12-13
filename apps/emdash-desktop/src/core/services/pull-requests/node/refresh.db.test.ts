@@ -521,6 +521,32 @@ describe('PR freshness through Wire', () => {
     });
   });
 
+  it('saves checks and comments for a second PR on the same head commit', async () => {
+    const h = await harness();
+    expect(await h.refresh(true, false)).toEqual(ok());
+    // The same branch is opened as another PR with no new commits, so GitHub reports the
+    // same checks for it.
+    const second = `${repositoryUrl}/pull/43`;
+    h.api.pr.number = 43;
+    h.api.pr.url = second;
+    expect(
+      await h.component.client.refreshPullRequest({
+        repositoryUrl,
+        number: 43,
+        policy: 'force',
+        comments: true,
+      })
+    ).toEqual(ok());
+    expect(h.store.getPullRequestByUrl(second)).toMatchObject({
+      checksFetchedAt: expect.any(Number),
+      checks: [{ name: 'CI', pullRequestUrl: second }],
+    });
+    expect(h.store.getComments(second)).toMatchObject([{ body: 'First comment' }]);
+    expect(h.store.getPullRequestByUrl(url)?.checks).toMatchObject([
+      { name: 'CI', pullRequestUrl: url },
+    ]);
+  });
+
   it('projects freshness per lease and reports requested comment failures from commands', async () => {
     const h = await harness();
     const metadata = await h.watch(false);

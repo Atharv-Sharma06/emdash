@@ -303,6 +303,35 @@ describe('GitHub pull request provider (without persistence)', () => {
     if (!first.success || !second.success) throw new Error('Checks failed');
     expect(first.data.data.checks).toEqual(second.data.data.checks);
   });
+  it('gives PRs that share a head commit their own check IDs', async () => {
+    // Checks belong to the commit, so GitHub returns this same rollup for both PRs.
+    const rollup = checkResponse('head');
+    const nodes: unknown[] =
+      rollup.repository.pullRequest.commits.nodes[0].commit.statusCheckRollup.contexts.nodes;
+    nodes.push({
+      __typename: 'StatusContext',
+      context: 'ci/legacy',
+      state: 'SUCCESS',
+      targetUrl: null,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    });
+    const graphql = vi.fn(async () => rollup);
+    const { logger } = createStubLogger();
+    const provider = createProvider({
+      githubAuth: fakeGitHubAuth(),
+      logger,
+      createOctokit: () => fakeOctokit(graphql),
+    });
+    const context = await repository(provider);
+    const first = await context.fetchChecks(42, new AbortController().signal);
+    const second = await context.fetchChecks(43, new AbortController().signal);
+    if (!first.success || !second.success) throw new Error('Checks failed');
+    const firstIds = first.data.data.checks.map((check) => check.id);
+    const secondIds = second.data.data.checks.map((check) => check.id);
+    expect(firstIds).toHaveLength(2);
+    expect(secondIds).toHaveLength(2);
+    expect(firstIds.filter((id) => secondIds.includes(id))).toEqual([]);
+  });
   it('rejects check pagination across different heads', async () => {
     const graphql = vi
       .fn()
