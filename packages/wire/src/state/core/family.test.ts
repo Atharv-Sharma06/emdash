@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { query } from '../query';
 import { settleAsync } from '../testing';
 import { family } from './family';
-import { cell, observe, snapshot } from './index';
+import { cell, derived, observe, peek, snapshot } from './index';
 
 describe('state family', () => {
   it('never disposes a member while one of its cells is observed', async () => {
@@ -29,6 +29,44 @@ describe('state family', () => {
     expect(disposed).toEqual([]);
 
     await observer.dispose();
+    await clock.advanceBy(10);
+    expect(members.peekMember('one')).toBeUndefined();
+    expect(disposed).toEqual(['one']);
+    await members.dispose();
+  });
+
+  it('keeps an observed member alive when a derived drops it on first observation', async () => {
+    const clock = createManualClock();
+    const disposed: string[] = [];
+    const members = family(
+      (key: string, scope) => {
+        scope.add(() => {
+          disposed.push(key);
+        });
+        return { value: cell(key) };
+      },
+      { clock, lingerMs: 10 }
+    );
+    const member = members('one');
+    const memberObserver = createScope();
+    observe(member.value, () => {}, { scope: memberObserver });
+
+    // Read `view` while unobserved, then observe it after its condition stops reading the member.
+    const useMember = cell(true);
+    const view = derived(() =>
+      snapshot(useMember).value ? snapshot(member.value).value : 'fallback'
+    );
+    expect(peek(view)).toBe('one');
+    useMember.set(false);
+    const viewObserver = createScope();
+    observe(view, () => {}, { scope: viewObserver });
+
+    await clock.advanceBy(50);
+    expect(members.peekMember('one')).toBe(member);
+    expect(disposed).toEqual([]);
+
+    await viewObserver.dispose();
+    await memberObserver.dispose();
     await clock.advanceBy(10);
     expect(members.peekMember('one')).toBeUndefined();
     expect(disposed).toEqual(['one']);

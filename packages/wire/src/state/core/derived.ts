@@ -115,7 +115,8 @@ class DerivedNode<T> extends StateNode<T | undefined> implements Readable<T | un
     for (const dependency of this.dependencies) {
       if (collector.dependencies.has(dependency)) continue;
       dependency.removeDependent(this);
-      if (this.observed) dependency.release();
+      // While onObserved computes, no dependency is retained yet, so there is nothing to release.
+      if (this.observed && !this.retainingAfterObservation) dependency.release();
       this.dependencyRevisions.delete(dependency);
     }
     for (const dependency of collector.dependencies.keys()) {

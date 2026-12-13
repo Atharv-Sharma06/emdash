@@ -42,6 +42,30 @@ describe('state kernel', () => {
     await recorded.dispose();
   });
 
+  it('does not release a dependency it never retained when observation recomputes', async () => {
+    const useLeft = cell(true);
+    const leftObserved: boolean[] = [];
+    const left = cell('left', { onObservedChange: (observed) => leftObserved.push(observed) });
+    const right = cell('right');
+    const selected = derived(() =>
+      snapshot(useLeft).value ? snapshot(left).value : snapshot(right).value
+    );
+    const leftScope = createScope();
+    observe(left, () => {}, { scope: leftScope });
+
+    // The unobserved read attaches `selected` to `left` without retaining it.
+    expect(peek(selected)).toBe('left');
+    useLeft.set(false);
+    const selectedScope = createScope();
+    observe(selected, () => {}, { scope: selectedScope });
+
+    expect(peek(selected)).toBe('right');
+    expect(leftObserved).toEqual([true]);
+    await selectedScope.dispose();
+    await leftScope.dispose();
+    expect(leftObserved).toEqual([true, false]);
+  });
+
   it('keeps dependencies from a failed first compute and retries when they publish', async () => {
     const input = cell(1);
     let shouldThrow = true;
