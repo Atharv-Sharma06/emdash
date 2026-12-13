@@ -453,12 +453,15 @@ function createLiveModelClientHandle<Def extends LiveModelDef>(
       options?: MutationCallOptions
     ) {
       const mutationId = envelope.mutationId ?? options?.mutationId ?? createMutationId();
+      const callTimeoutMs = def.mutations[name]?.callTimeoutMs;
       return callMutationWithRetry(
         connection,
         `${path}.${name}`,
         envelope,
         mutationId,
-        options ?? {}
+        callTimeoutMs === undefined || options?.timeoutMs !== undefined
+          ? (options ?? {})
+          : { ...options, timeoutMs: callTimeoutMs }
       ) as Promise<LiveMutationResult<never, never>>;
     },
   } as unknown as LiveModelClientHandle<Def>;

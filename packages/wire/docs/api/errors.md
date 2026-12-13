@@ -82,7 +82,7 @@ creating another one for the same key.
 ### `TIMEOUT`
 
 A Wire call or snapshot exceeded an infrastructure deadline. The connection
-applies a default 30s call deadline (`callTimeoutMs`, per-procedure
+applies a default 30s call deadline (`callTimeoutMs`, per-procedure or per-mutation
 `callTimeoutMs` and per-call `timeoutMs` overrides) spanning call-issued to
 result-received, including time spent held while disconnected; live attach
 traffic and blob streaming are exempt. Timeout

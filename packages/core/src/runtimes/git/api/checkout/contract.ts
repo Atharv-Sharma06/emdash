@@ -46,29 +46,55 @@ export const gitCheckoutContract = defineContract({
       status: liveState({ data: checkoutStatusStateSchema }),
       head: liveState({ data: checkoutHeadStateSchema }),
     },
+    /**
+     * Checkout mutations carry no call deadline (`callTimeoutMs: 0`). A commit runs hooks and
+     * signing, which have no fixed bound, and every mutation waits its turn in the
+     * repository's lane behind a commit, fetch, push or pull. Git finishes them whether or
+     * not the caller is still waiting, so a deadline would only report work in progress as
+     * failed. A lost connection still rejects the call.
+     */
     mutations: {
       stage: mutation({
         input: z.object({ paths: z.array(gitFilePathSchema) }),
         data: z.void(),
         error: gitCommandErrorSchema,
+        callTimeoutMs: 0,
       }),
       unstage: mutation({
         input: z.object({ paths: z.array(gitFilePathSchema) }),
         data: z.void(),
         error: gitCommandErrorSchema,
+        callTimeoutMs: 0,
       }),
-      stageAll: mutation({ input: z.object({}), data: z.void(), error: gitCommandErrorSchema }),
-      unstageAll: mutation({ input: z.object({}), data: z.void(), error: gitCommandErrorSchema }),
+      stageAll: mutation({
+        input: z.object({}),
+        data: z.void(),
+        error: gitCommandErrorSchema,
+        callTimeoutMs: 0,
+      }),
+      unstageAll: mutation({
+        input: z.object({}),
+        data: z.void(),
+        error: gitCommandErrorSchema,
+        callTimeoutMs: 0,
+      }),
       revert: mutation({
         input: z.object({ paths: z.array(gitFilePathSchema) }),
         data: z.void(),
         error: gitCommandErrorSchema,
+        callTimeoutMs: 0,
       }),
-      revertAll: mutation({ input: z.object({}), data: z.void(), error: gitCommandErrorSchema }),
+      revertAll: mutation({
+        input: z.object({}),
+        data: z.void(),
+        error: gitCommandErrorSchema,
+        callTimeoutMs: 0,
+      }),
       commit: mutation({
         input: z.object({ message: z.string(), options: commitOptionsSchema.optional() }),
         data: z.object({ hash: z.string() }),
         error: commitErrorSchema,
+        callTimeoutMs: 0,
       }),
     },
   }),

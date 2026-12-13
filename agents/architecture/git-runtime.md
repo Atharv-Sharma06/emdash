@@ -54,6 +54,11 @@ They resolve a blob OID first, so they need no ordering and run in a separate la
 reads per repository family; slow status scans and object transfers do not hold up the diff editor.
 Releasing the last owner of a content query cancels its queued or active read.
 
+Checkout mutations declare `callTimeoutMs: 0` in the contract. A commit runs hooks and signing, and
+every mutation can wait in this lane behind a commit, fetch, push, or pull, so renderer, desktop,
+and workspace-server callers wait for the result instead of timing out after 30s. Git finishes the
+work either way; a lost connection still fails the call.
+
 The checkout head state is authoritative for the current branch's canonical full ref, configured
 upstream, tracking ref, and divergence. Upstream state distinguishes local tracking from remote
 tracking; only a remote upstream means the branch is published. Repository refs are inventory for

@@ -111,6 +111,12 @@ export type MutationDef<
   input: InputSchema;
   data: DataSchema;
   error: ErrorSchema;
+  /**
+   * Default call deadline for this mutation, replacing the connection's `callTimeoutMs`;
+   * a per-call `timeoutMs` still overrides it. Values <= 0 disable the deadline, for
+   * operations whose duration has no fixed bound.
+   */
+  callTimeoutMs?: number;
   handler?: LiveModelMutationHandler<InputSchema, DataSchema, ErrorSchema>;
 };
 
@@ -393,7 +399,7 @@ export function mutation<
   DataSchema extends z.ZodTypeAny,
   ErrorSchema extends z.ZodTypeAny,
 >(
-  def: { input: InputSchema; data: DataSchema; error: ErrorSchema },
+  def: { input: InputSchema; data: DataSchema; error: ErrorSchema; callTimeoutMs?: number },
   handler: LiveModelMutationHandler<InputSchema, DataSchema, ErrorSchema>
 ): MutationDef<InputSchema, DataSchema, ErrorSchema>;
 export function mutation<
@@ -404,9 +410,10 @@ export function mutation<
   input: InputSchema;
   data: DataSchema;
   error: ErrorSchema;
+  callTimeoutMs?: number;
 }): MutationDef<InputSchema, DataSchema, ErrorSchema>;
 export function mutation(
-  def: { input: z.ZodTypeAny; data: z.ZodTypeAny; error: z.ZodTypeAny },
+  def: { input: z.ZodTypeAny; data: z.ZodTypeAny; error: z.ZodTypeAny; callTimeoutMs?: number },
   handler?: LiveModelMutationHandler<z.ZodTypeAny, z.ZodTypeAny, z.ZodTypeAny>
 ): MutationDef {
   return { kind: 'mutation', ...def, handler };

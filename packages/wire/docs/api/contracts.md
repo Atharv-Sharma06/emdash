@@ -82,6 +82,12 @@ client models.
 `procedure()` for calls that do not update live models and `liveJob()` for
 long-running work.
 
+A mutation that waits on server-side work with no fixed bound (a `git commit`
+that runs hooks) declares `callTimeoutMs: 0`, as a [`procedure`](#procedure)
+does: every client of the contract, forwarding controllers included, waits for
+it instead of reporting work in progress as a [timeout](./errors.md#timeout). A
+per-call `timeoutMs` still overrides it.
+
 ### `liveLog`
 
 `liveLog({ key })` declares a keyed text log endpoint. It is served by a

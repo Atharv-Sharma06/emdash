@@ -1,7 +1,12 @@
+import { ok, type Result } from '@emdash/shared';
+import { createScope } from '@emdash/shared/concurrency';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { defineContract, procedure } from '../api/define';
+import { defineContract, liveModel, liveState, mutation, procedure } from '../api/define';
 import { WireError } from '../api/protocol';
+import { expose } from '../state/bridge/expose';
+import { remote } from '../state/bridge/remote';
+import { cell } from '../state/core';
 import { createTestWire } from '../testing';
 import { forwardController } from './forward';
 
@@ -102,6 +107,127 @@ describe('procedure call deadline', () => {
 
       handlers.finish('a');
       await expect(unbounded).resolves.toBe('done a');
+    } finally {
+      await server.dispose();
+      await worker.dispose();
+    }
+  });
+});
+
+const modelContract = defineContract({
+  model: liveModel({
+    key: z.string(),
+    states: { count: liveState({ data: z.number() }) },
+    mutations: {
+      /** Host work with no fixed bound, e.g. a `git commit` that runs a slow hook. */
+      unbounded: mutation({
+        input: z.object({}),
+        data: z.string(),
+        error: z.never(),
+        callTimeoutMs: 0,
+      }),
+      quick: mutation({ input: z.object({}), data: z.string(), error: z.never() }),
+    },
+  }),
+});
+
+/** A model whose mutations settle only when the test finishes them, by key. */
+function slowModel() {
+  const finishers = new Map<string, () => void>();
+  const settleLater = ({ key }: { key: string }) =>
+    new Promise<Result<string, never>>((resolve) => {
+      finishers.set(key, () => resolve(ok(`done ${key}`)));
+    });
+  return {
+    impl: {
+      model: expose(
+        modelContract.model,
+        { count: cell(0) },
+        { mutations: { unbounded: settleLater, quick: settleLater } }
+      ),
+    },
+    finish: (key: string) => finishers.get(key)?.(),
+  };
+}
+
+describe('live-model mutation call deadline', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('replaces the connection default with the mutation deadline', async () => {
+    const model = slowModel();
+    const wire = createTestWire(modelContract, model.impl);
+    try {
+      const unbounded = wire.client.model.mutate('unbounded', { key: 'a', input: {} });
+      const quick = wire.client.model
+        .mutate('quick', { key: 'b', input: {} })
+        .catch((error: unknown) => error);
+
+      expect(await settledWithin(unbounded, 10 * 60_000)).toBe(false);
+      expect(await quick).toMatchObject({ code: 'TIMEOUT' });
+
+      model.finish('a');
+      await expect(unbounded).resolves.toMatchObject({ success: true, data: { data: 'done a' } });
+    } finally {
+      await wire.dispose();
+    }
+  });
+
+  it('lets a per-call timeout override the mutation deadline', async () => {
+    const wire = createTestWire(modelContract, slowModel().impl);
+    try {
+      const call = wire.client.model
+        .mutate('unbounded', { key: 'a', input: {} }, { timeoutMs: 5_000 })
+        .catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(await call).toMatchObject({ code: 'TIMEOUT' });
+    } finally {
+      await wire.dispose();
+    }
+  });
+
+  it('applies the mutation deadline to calls made through a remote model', async () => {
+    const model = slowModel();
+    const wire = createTestWire(modelContract, model.impl);
+    const scope = createScope();
+    try {
+      const member = remote(modelContract.model, wire.client.model, { scope })('a');
+      const unbounded = member.mutations.unbounded({});
+
+      expect(await settledWithin(unbounded, 10 * 60_000)).toBe(false);
+
+      model.finish('a');
+      await expect(unbounded).resolves.toMatchObject({
+        result: { success: true, data: { data: 'done a' } },
+      });
+    } finally {
+      await scope.dispose();
+      await wire.dispose();
+    }
+  });
+
+  it('keeps the mutation deadline across a forwarding hop', async () => {
+    const model = slowModel();
+    const worker = createTestWire(modelContract, model.impl);
+    const server = createTestWire(modelContract, forwardController(modelContract, worker.client));
+    try {
+      const unbounded = server.client.model.mutate('unbounded', { key: 'a', input: {} });
+      // The caller waits; the server's hop to the worker keeps its own 30s default.
+      const quick = server.client.model
+        .mutate('quick', { key: 'b', input: {} }, { timeoutMs: 0 })
+        .catch((error: unknown) => error);
+
+      expect(await settledWithin(unbounded, 10 * 60_000)).toBe(false);
+      expect(await quick).toMatchObject({ code: 'TIMEOUT' });
+
+      model.finish('a');
+      await expect(unbounded).resolves.toMatchObject({ success: true, data: { data: 'done a' } });
     } finally {
       await server.dispose();
       await worker.dispose();

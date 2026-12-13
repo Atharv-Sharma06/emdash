@@ -2,7 +2,7 @@ import { LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
 import { err, ok } from '@emdash/shared';
 import { createLiveJobReplicaCache } from '@emdash/wire/live';
 import type { LiveSource } from '@emdash/wire/rpc';
-import { encodeTopic, WireError } from '@emdash/wire/rpc';
+import { defineContract, encodeTopic, WireError } from '@emdash/wire/rpc';
 import { createTestWire } from '@emdash/wire/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { hostPathFromNative } from '@core/primitives/desktop-runtime/api';
@@ -168,6 +168,62 @@ describe('createSourceControlWireController', () => {
       input: { name: 'upstream' },
       mutationId: 'mutation-2',
     });
+  });
+
+  it('waits for a commit that outlasts the default call deadline on every hop', async () => {
+    vi.useFakeTimers();
+    // The Git runtime behind its own Wire connection, as the Git worker is.
+    const gitCheckout = defineContract({ model: gitContract.checkout.model });
+    let finishCommit = () => {};
+    const git = createTestWire(gitCheckout, {
+      model: {
+        kind: 'liveModelProvider',
+        contract: gitCheckout.model,
+        resolveState: () => null,
+        // `git commit` behind a slow pre-commit hook or a signing prompt.
+        runMutation: () =>
+          new Promise((resolve) => {
+            finishCommit = () => resolve(ok({ data: { hash: 'abc123' }, cursors: [] }));
+          }),
+      },
+    } as never);
+    const controller = createSourceControlWireController({
+      runtimes: {
+        client: async () => ok({ git: { checkout: { model: git.client.model } } }),
+      } as never,
+      workspaceIdentity: {
+        resolve: vi.fn(async () => checkoutIdentity),
+        resolveProject: vi.fn(async () => projectIdentity),
+      },
+      projects: attachedProjects({}),
+      mintOperationCredentials: vi.fn(async () => undefined),
+    });
+    // The renderer calls the controller over the desktop Wire connection.
+    const renderer = createTestWire(sourceControlContract, controller);
+    try {
+      let outcome: unknown = 'pending';
+      const commit = renderer.client.checkout.model.mutate('commit', {
+        key: { workspaceId: checkoutIdentity.workspaceId },
+        input: { message: 'Add index' },
+      });
+      void commit.then(
+        (value) => (outcome = value),
+        (error: unknown) => (outcome = error)
+      );
+
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(outcome).toBe('pending');
+
+      finishCommit();
+      await expect(commit).resolves.toMatchObject({
+        success: true,
+        data: { data: { hash: 'abc123' } },
+      });
+    } finally {
+      await renderer.dispose();
+      await git.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it('accepts void addRemote results from older workspace servers', async () => {
