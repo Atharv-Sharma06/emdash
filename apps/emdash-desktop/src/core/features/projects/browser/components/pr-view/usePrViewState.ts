@@ -25,11 +25,13 @@ export function usePrViewState(projectId: string, repositoryUrl: string, provide
   const [refreshError, setRefreshError] = useState<string | null>(null);
 
   useEffect(() => {
+    // `filter.set` merges into the model, so a cleared filter is passed as `undefined`.
+    // Leaving its key out would keep the old value and skip the reload.
     const filters: PullRequestFilters = {
       status: statusFilter,
-      ...(selectedAuthorUserId ? { authorUserIds: [selectedAuthorUserId] } : {}),
-      ...(selectedLabelNames.length > 0 ? { labelNames: selectedLabelNames } : {}),
-      ...(selectedAssigneeUserId ? { assigneeUserIds: [selectedAssigneeUserId] } : {}),
+      authorUserIds: selectedAuthorUserId ? [selectedAuthorUserId] : undefined,
+      labelNames: selectedLabelNames.length > 0 ? selectedLabelNames : undefined,
+      assigneeUserIds: selectedAssigneeUserId ? [selectedAssigneeUserId] : undefined,
     };
     listView.filter?.set(filters);
   }, [listView, selectedAssigneeUserId, selectedAuthorUserId, selectedLabelNames, statusFilter]);
