@@ -1,8 +1,9 @@
-import { hostRef, LOCAL_HOST_REF } from '@emdash/core/primitives/host/api';
+import { hostRef, LOCAL_HOST_REF, type HostRef } from '@emdash/core/primitives/host/api';
 import { createPathProfile, type PathProfile } from '@emdash/core/primitives/path/api';
 import { runtimeHostUnavailable } from '@emdash/core/primitives/runtime-resolution/api';
 import type { RuntimeSessionResolution } from '@emdash/core/services/runtime-broker/api';
 import { err, ok } from '@emdash/shared';
+import { deferred } from '@emdash/shared/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { WorkspacePlacementResolver } from '@core/features/workspaces/api/node/placement/workspace-placement-resolver';
 import {
@@ -134,6 +135,90 @@ describe('WorkspacePlacementResolver', () => {
     ).resolves.toEqual([expected, expected]);
     await expect(resolver.resolveRepositoriesRoot(host)).resolves.toEqual(expected);
     expect(getHomeDir).toHaveBeenCalledTimes(2);
+  });
+
+  describe('when a host identity is invalidated', () => {
+    const host = hostRef('remote', 'ssh-1');
+    const remoteProject = { ...project, type: 'ssh' as const, connectionId: host.id };
+    const profile = createPathProfile({ style: 'posix' });
+    const homeAt = (home: string) => ({ path: hostPathFromNative(home), profile });
+
+    /** The host reports `/home/ubuntu` as its home unless a test queues an earlier answer. */
+    function makeInvalidatableResolver() {
+      const getHomeDir = vi.fn(async () => homeAt('/home/ubuntu'));
+      const client = {
+        files: { getHomeDir },
+        hostSettings: { get: async () => ok({ settings: {}, parseError: false }) },
+      };
+      const invalidated = new Set<(host: HostRef) => void>();
+      const resolver = new WorkspacePlacementResolver({
+        broker: { client: async () => ok(client as never) },
+        getSettings: () => ({
+          getWithMeta: (async () => ({ value: {}, defaults: {}, overrides: {} })) as never,
+        }),
+        findProjectByPath: async () => undefined,
+        getStoredProjectWorktreeRoot: async () => undefined,
+        onHostInvalidated: (handler) => {
+          invalidated.add(handler);
+          return () => invalidated.delete(handler);
+        },
+      });
+      const invalidate = (target: HostRef) => {
+        for (const handler of invalidated) handler(target);
+      };
+      return { resolver, getHomeDir, invalidate };
+    }
+
+    it('reads the home of that host again', async () => {
+      const { resolver, getHomeDir, invalidate } = makeInvalidatableResolver();
+      getHomeDir.mockResolvedValueOnce(homeAt('/root'));
+      await expect(resolver.resolveWorktreeRoot(remoteProject)).resolves.toEqual(
+        ok('/root/emdash/worktrees')
+      );
+
+      // An invalidation of another host keeps this host's home.
+      invalidate(hostRef('remote', 'ssh-2'));
+      await expect(resolver.resolveWorktreeRoot(remoteProject)).resolves.toEqual(
+        ok('/root/emdash/worktrees')
+      );
+      expect(getHomeDir).toHaveBeenCalledOnce();
+
+      // The machine was edited to log in as another user: same connection id, new identity.
+      invalidate(host);
+      await expect(resolver.resolveWorktreeRoot(remoteProject)).resolves.toEqual(
+        ok('/home/ubuntu/emdash/worktrees')
+      );
+      await expect(resolver.resolveRepositoriesRoot(host)).resolves.toEqual(
+        ok('/home/ubuntu/emdash/repositories')
+      );
+      expect(getHomeDir).toHaveBeenCalledTimes(2);
+    });
+
+    it('starts a fresh lookup while one for the old identity is still in flight', async () => {
+      const { resolver, getHomeDir, invalidate } = makeInvalidatableResolver();
+      const started = deferred();
+      const oldAnswer = deferred<ReturnType<typeof homeAt>>();
+      getHomeDir.mockImplementationOnce(() => {
+        started.resolve();
+        return oldAnswer.promise;
+      });
+      const before = resolver.resolveWorktreeRoot(remoteProject);
+      await started.promise;
+
+      invalidate(host);
+      const after = resolver.resolveWorktreeRoot(remoteProject);
+      // Let the fresh lookup finish first. The old identity then answers late, and that answer
+      // must not become the cached home.
+      await new Promise((resolve) => setImmediate(resolve));
+      oldAnswer.resolve(homeAt('/root'));
+      await before;
+
+      await expect(after).resolves.toEqual(ok('/home/ubuntu/emdash/worktrees'));
+      await expect(resolver.resolveWorktreeRoot(remoteProject)).resolves.toEqual(
+        ok('/home/ubuntu/emdash/worktrees')
+      );
+      expect(getHomeDir).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('expands the configured repositories root against the target host home', async () => {

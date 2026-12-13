@@ -42,6 +42,11 @@ type PlacementResolverDependencies = {
    * (`loadStoredGitSettings`) before it mounts. Never a raw-JSON side read.
    */
   getStoredProjectWorktreeRoot: (projectId: string) => Promise<string | undefined>;
+  /**
+   * Fires when a Host identity is removed or replaced. An edited machine keeps its connection
+   * id but may log in as another user, so the home cached for that Host is read again.
+   */
+  onHostInvalidated?: (handler: (host: HostRef) => void) => () => void;
 };
 
 type HostPathInfo = {
@@ -55,7 +60,10 @@ export class WorkspacePlacementResolver {
     Promise<Result<HostPathInfo, WorkspacePlacementError>>
   >();
 
-  constructor(private readonly dependencies: PlacementResolverDependencies) {}
+  constructor(private readonly dependencies: PlacementResolverDependencies) {
+    // Lives as long as the resolver (app lifetime).
+    dependencies.onHostInvalidated?.((host) => this.clearHostCache(host));
+  }
 
   async resolveWorktreeRoot(project: Project): Promise<Result<string, WorkspacePlacementError>> {
     const host = projectHostRef(project);

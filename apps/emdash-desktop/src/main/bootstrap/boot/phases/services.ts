@@ -289,6 +289,10 @@ export async function bootServices(
       const stored = await loadStoredGitSettings(db, projectId);
       return stored.worktreeRoot;
     },
+    onHostInvalidated: (handler) =>
+      infrastructure.hosts.onInvalidate(({ connectionId }) =>
+        handler(hostRef('remote', connectionId))
+      ),
   });
   const lifecycleParticipants = createWorkspaceLifecycleParticipants({
     acquireFileSearchRoot: fileSearchRuntime.acquireRoot,
