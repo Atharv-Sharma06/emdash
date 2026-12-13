@@ -83,8 +83,10 @@ export class SelectionSlice {
   }
 
   /**
-   * Handles toggle with shift-range: if shift is held and an anchor exists,
-   * selects the range from anchor → id.  Otherwise toggles the single id.
+   * Handles toggle with shift-range: if shift is held and the anchor is still in
+   * `orderedIds`, selects the range from anchor → id.  Otherwise toggles the single
+   * id and moves the anchor to it, so a shift-toggle still works after the anchor
+   * row has left the list (e.g. it was deleted).
    */
   toggleWithRange(
     id: string,
@@ -92,7 +94,7 @@ export class SelectionSlice {
     e?: React.MouseEvent | React.KeyboardEvent
   ): void {
     const isShift = e && 'shiftKey' in e && e.shiftKey;
-    if (isShift && this.anchor && this.mode === 'multi') {
+    if (isShift && this.anchor && this.mode === 'multi' && orderedIds.includes(this.anchor)) {
       this.selectRange(this.anchor, id, orderedIds);
       return;
     }

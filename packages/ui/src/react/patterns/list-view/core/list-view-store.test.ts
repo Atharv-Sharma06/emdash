@@ -1,4 +1,5 @@
 import { observable, runInAction } from 'mobx';
+import type * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { byField } from '../comparators';
 import { createTextMatcher } from '../matching';
@@ -137,6 +138,32 @@ describe('ListViewStore — selection', () => {
     store.selectionSlice!.selectRange('1', '4', store.orderedIds);
     store.selectionSlice!.selectRange('1', '3', store.orderedIds);
     expect([...store.selectionSlice!.selectedIds].sort()).toEqual(['1', '2', '3']);
+  });
+
+  it('multi selection — shift-toggle still selects after the anchor row is removed', () => {
+    let items = AGENTS;
+    const spec: ListViewSpec<Agent> = {
+      ...baseSpec,
+      source: { kind: 'sync', items: () => items },
+      selection: { kind: 'multi' },
+    };
+    const store = new ListViewStore<Agent, ListViewSpec<Agent>>(spec);
+    const selection = store.selectionSlice!;
+    const shift = { shiftKey: true } as React.MouseEvent;
+
+    // Select row 2, then remove it and deselect it, as a list does for a deleted row.
+    selection.toggleWithRange('2', store.orderedIds);
+    items = AGENTS.filter((agent) => agent.id !== '2');
+    selection.toggleWithRange('2', store.orderedIds);
+    expect(store.orderedIds).toEqual(['1', '3', '4']);
+
+    // The anchor still points at the removed row; the shift-toggle must not be dropped.
+    selection.toggleWithRange('4', store.orderedIds, shift);
+    expect([...selection.selectedIds]).toEqual(['4']);
+
+    // The toggled row is the new anchor, so the next shift-toggle ranges from it.
+    selection.toggleWithRange('1', store.orderedIds, shift);
+    expect([...selection.selectedIds].sort()).toEqual(['1', '3', '4']);
   });
 
   it('selectAll / clear', () => {
