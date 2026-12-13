@@ -21,6 +21,11 @@ import type {
 
 const DEFAULT_READY_TIMEOUT_MS = 10_000;
 const DEFAULT_SHUTDOWN_GRACE_MS = 1_000;
+/**
+ * A generation that stays ready this long ends the crash loop before it. Becoming ready is not
+ * enough: a worker that dies right after every ready must still exhaust its retry schedule.
+ */
+const STABLE_GENERATION_MS = 60_000;
 
 export const DEFAULT_WORKER_SUPERVISION: WorkerSupervision = {
   restart: 'on-failure',
@@ -173,8 +178,10 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
       if (signal.aborted || this.disposed) return;
       const generation = ++this.generation;
       try {
-        const exit = await this.runGeneration(generation, attempt, signal);
+        const { exit, readyForMs } = await this.runGeneration(generation, attempt, signal);
         if (signal.aborted || this.disposed) return;
+        // The schedule bounds one crash loop, not every exit the supervisor ever sees.
+        if (readyForMs >= STABLE_GENERATION_MS) attempt = 0;
         const delay = this.retryDelay(exit, attempt);
         if (delay === undefined) {
           this.setState({ kind: 'failed', attempts: attempt + 1, lastExit: exit });
@@ -205,11 +212,12 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
     }
   }
 
+  /** Resolves once a generation that became ready exits, with how long it had been ready. */
   private async runGeneration(
     generation: number,
     attempt: number,
     signal: AbortSignal
-  ): Promise<ProcessExit> {
+  ): Promise<{ exit: ProcessExit; readyForMs: number }> {
     const generationScope = this.options.scope.child(`generation:${generation}`);
     let process: WorkerProcess | undefined;
     let exit: Promise<ProcessExit> | undefined;
@@ -252,6 +260,7 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
       this.link.markReady(generation);
       this.setState({ kind: 'ready', generation, attempt, pid: process.pid });
       this.resolveReadyWaiters();
+      const readyAt = this.clock.now();
 
       const terminalExit = await Promise.race([
         exit,
@@ -260,7 +269,7 @@ export class WorkerSlot<Defs extends ContractDefinitions> implements WireWorker<
         }),
       ]);
       this.link.detach(generation, terminalExit);
-      return terminalExit;
+      return { exit: terminalExit, readyForMs: this.clock.now() - readyAt };
     } catch (error) {
       // A worker that missed its ready deadline is still running: stop it once.
       if (isTimeout(error) && process && exit) {

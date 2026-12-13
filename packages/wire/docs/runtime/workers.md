@@ -85,3 +85,7 @@ installed, disposes the child scope on shutdown/disconnect, and exits with code 
 fails. It also exits with code `1` when the component reports an unrecoverable failure through
 `fatal(error)`. The worker slot treats that exit like any other failed generation: it disconnects the
 old transport and applies the configured supervision schedule before starting a fresh process.
+
+The supervision schedule bounds one crash loop, not the worker's lifetime: once a generation has
+stayed ready for a minute, the next failure starts the schedule over. A worker that keeps dying
+sooner than that still exhausts the schedule and ends in the `failed` state.

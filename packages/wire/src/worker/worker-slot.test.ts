@@ -191,6 +191,82 @@ describe('WireWorkerHost and WorkerSlot', () => {
     await host.dispose();
   });
 
+  describe('restart budget', () => {
+    /** A ready worker whose schedule allows two restarts: after 100 ms, then after 5 s. */
+    async function startWorker() {
+      const clock = createManualClock();
+      const spawner = new FakeWorkerProcessSpawner();
+      const host = createWireWorkerHost({
+        scope: createScope({ label: 'root' }),
+        processSpawner: spawner,
+        clock,
+      });
+      const worker = host.create(apiComponent, {
+        name: 'demo',
+        executable: 'worker',
+        dependencies: {},
+        config: {},
+        shutdownGraceMs: 0,
+        supervision: { restart: 'on-failure', schedule: retrySchedules.sequence([100, 5_000]) },
+      });
+      const ready = worker.ready();
+      await flush();
+      void startChild(spawner.latest());
+      const client = await ready;
+
+      /** Kills the ready worker and brings up its replacement, due exactly `delayMs` later. */
+      async function crashAndRestart(delayMs: number) {
+        const spawned = spawner.processes.length;
+        spawner.latest().kill();
+        await waitFor(() => worker.state.kind !== 'ready');
+        expect(worker.state.kind).toBe('restarting');
+        await clock.advanceBy(delayMs - 1);
+        expect(spawner.processes).toHaveLength(spawned);
+        await clock.advanceBy(1);
+        await waitFor(() => spawner.processes.length === spawned + 1);
+        void startChild(spawner.latest());
+        await waitFor(() => worker.state.kind === 'ready');
+      }
+
+      return { clock, spawner, host, worker, client, crashAndRestart };
+    }
+
+    it('is restored once a restarted worker has stayed ready', async () => {
+      const { clock, spawner, host, client, crashAndRestart } = await startWorker();
+
+      // A crash loop spends the whole schedule, then the last restart holds.
+      await crashAndRestart(100);
+      await crashAndRestart(5_000);
+      await clock.advanceBy(3_600_000);
+
+      // An hour on, the next crash starts a new loop: the worker is back after the first delay.
+      await crashAndRestart(100);
+      await expect(client.ping('alive')).resolves.toBe('pong:alive');
+      expect(spawner.processes).toHaveLength(4);
+
+      await host.dispose();
+    });
+
+    it('stays spent while a worker keeps dying soon after it becomes ready', async () => {
+      const { clock, spawner, host, worker, crashAndRestart } = await startWorker();
+
+      // Every generation gets ready and dies a second later: all one crash loop.
+      await clock.advanceBy(1_000);
+      await crashAndRestart(100);
+      await clock.advanceBy(1_000);
+      await crashAndRestart(5_000);
+      await clock.advanceBy(1_000);
+      spawner.latest().kill();
+
+      await waitFor(() => worker.state.kind !== 'ready');
+      expect(worker.state).toMatchObject({ kind: 'failed', attempts: 3 });
+      await clock.runAll();
+      expect(spawner.processes).toHaveLength(3);
+
+      await host.dispose();
+    });
+  });
+
   it('retries a worker that fails to spawn, and reports the real error when it gives up', async () => {
     const clock = createManualClock();
     const fake = new FakeWorkerProcessSpawner();
