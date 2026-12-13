@@ -308,6 +308,59 @@ describe('CollectionView state mode', () => {
     expect(slot?.className).toContain(emptyStateStyles.bare);
   });
 
+  it('keeps stale rows in the grouped layout when the source errors with rows present', () => {
+    // A failed background refetch: the source reports an error but still has its rows.
+    const view = createListView({
+      getItemId: (item: Fixture) => item.id,
+      source: {
+        kind: 'external',
+        items: () => ITEMS,
+        status: () => 'error',
+        error: () => new Error('boom'),
+      },
+      sections: { by: (item) => item.group, order: ['One', 'Two'] },
+    });
+
+    render(
+      <view.Root>
+        <CollectionView
+          view={view}
+          layout="grouped"
+          renderRow={(item) => <span>{item.name}</span>}
+        />
+      </view.Root>
+    );
+
+    expect(screen.getByText('Alpha')).toBeTruthy();
+    expect(screen.getByText('Gamma')).toBeTruthy();
+    expect(screen.queryByText('Something went wrong')).toBeNull();
+  });
+
+  it('shows the error slot in the grouped layout when the source errors with no rows', () => {
+    const view = createListView({
+      getItemId: (item: Fixture) => item.id,
+      source: {
+        kind: 'external',
+        items: () => [],
+        status: () => 'error',
+        error: () => new Error('boom'),
+      },
+    });
+
+    render(
+      <view.Root>
+        <CollectionView
+          view={view}
+          layout="grouped"
+          renderRow={(item) => <span>{item.name}</span>}
+        />
+      </view.Root>
+    );
+
+    expect(screen.getByText('Something went wrong')).toBeTruthy();
+    expect(screen.getByText('boom')).toBeTruthy();
+  });
+
   it('renders toolbar and footer slots', () => {
     render(
       <CollectionView

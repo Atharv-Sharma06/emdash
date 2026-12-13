@@ -327,7 +327,9 @@ const GroupedStateBody = observer(function GroupedStateBody({
   const errorMessage =
     error instanceof Error ? error.message : typeof error === 'string' ? error : undefined;
 
-  if (status === 'error') {
+  // Same routing as the card layout's VirtualList: an error with rows present
+  // (a failed background refetch) keeps showing the stale rows.
+  if (status === 'error' && visibleItems.length === 0) {
     return (
       <div className={styles.groupCard}>
         {errorSlot ?? <EmptyState bare label="Something went wrong" description={errorMessage} />}
