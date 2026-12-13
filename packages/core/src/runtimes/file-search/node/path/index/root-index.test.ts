@@ -72,6 +72,44 @@ describe('RootIndex', () => {
     );
   });
 
+  it('drops the indexed children of a directory that a file replaced', async () => {
+    const rootPath = await createRoot();
+    await mkdir(path.join(rootPath, 'lib'));
+    await writeFile(path.join(rootPath, 'lib', 'old.js'), 'old');
+    const store = createStore();
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath }).root;
+    const watcher = new FakeWatchService();
+    const scope = createScope({ label: 'root-index-directory-to-file-test' });
+    const index = new RootIndex({
+      root,
+      store,
+      watcher,
+      scanner: new NodePathScanner(),
+      exclusions: new DefaultFileSearchExclusions({ caseSensitive: true }),
+      scope,
+      runScan: async (_signal, operation) => operation(),
+      runWatchStart: async (_signal, operation) => operation(),
+    });
+    cleanups.push(() => scope.dispose());
+    // Attach before the first scan so no gap-closing rescan repairs the index behind the patch.
+    await reaches(index.watcherHealthChanges, scope, (health) => health === 'live');
+    await index.reconcile();
+    expect(hits(store)).toEqual([
+      { path: 'lib', kind: 'directory' },
+      { path: 'lib/old.js', kind: 'file' },
+    ]);
+
+    await rm(path.join(rootPath, 'lib'), { recursive: true });
+    await writeFile(path.join(rootPath, 'lib'), 'now a file');
+    // One of the batches the native watcher delivers for this on Linux: lib's delete and create
+    // coalesce into an update.
+    watcher.emit([
+      { kind: 'delete', path: path.join(rootPath, 'lib', 'old.js') },
+      { kind: 'update', path: path.join(rootPath, 'lib') },
+    ]);
+    await eventually(() => expect(hits(store)).toEqual([{ path: 'lib', kind: 'file' }]));
+  });
+
   it('applies the root exclusion policy during full scans', async () => {
     const rootPath = await createRoot();
     await mkdir(path.join(rootPath, 'src'));

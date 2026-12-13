@@ -273,6 +273,76 @@ describe('SqliteFileSearchStore', () => {
     expect(() => store.searchPaths('root-key', 'core*', ['file'], 20)).not.toThrow();
   });
 
+  it('drops the entries below a directory when a file is upserted at its path', () => {
+    const store = createStore();
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;
+    publish(store, root.id, [
+      { path: relative('lib'), kind: 'directory' },
+      { path: relative('lib/stale.js'), kind: 'file' },
+      { path: relative('lib/nested'), kind: 'directory' },
+      { path: relative('lib/nested/stale.js'), kind: 'file' },
+      // Siblings that sort right before and right after the 'lib/...' paths.
+      { path: relative('lib-other'), kind: 'file' },
+      { path: relative('lib.ts'), kind: 'file' },
+      { path: relative('lib0'), kind: 'directory' },
+      { path: relative('lib0/kept.js'), kind: 'file' },
+    ]);
+
+    store.applyPublishedPatches(root.id, [
+      { kind: 'upsert', entry: { path: relative('lib'), kind: 'file' } },
+      // An upserted directory says nothing about its children, so they stay.
+      { kind: 'upsert', entry: { path: relative('lib0'), kind: 'directory' } },
+    ]);
+    expect(store.searchPaths('root-key', '', ['file', 'directory'], 20)).toEqual({
+      kind: 'ready',
+      hits: [
+        { path: 'lib', kind: 'file' },
+        { path: 'lib-other', kind: 'file' },
+        { path: 'lib.ts', kind: 'file' },
+        { path: 'lib0', kind: 'directory' },
+        { path: 'lib0/kept.js', kind: 'file' },
+      ],
+    });
+  });
+
+  it('matches paths case-sensitively when deleting or replacing a subtree', () => {
+    const store = createStore();
+    const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;
+    publish(store, root.id, [
+      { path: relative('Docs'), kind: 'directory' },
+      { path: relative('Docs/deleted.md'), kind: 'file' },
+      { path: relative('docs'), kind: 'directory' },
+      { path: relative('docs/kept.md'), kind: 'file' },
+      { path: relative('Src'), kind: 'directory' },
+      { path: relative('Src/replaced.ts'), kind: 'file' },
+      { path: relative('src'), kind: 'directory' },
+      { path: relative('src/kept.ts'), kind: 'file' },
+    ]);
+
+    store.applyPublishedPatches(root.id, [
+      { kind: 'delete-subtree', path: relative('Docs') },
+      {
+        kind: 'replace-subtree',
+        path: relative('Src'),
+        entries: [
+          { path: relative('Src'), kind: 'directory' },
+          { path: relative('Src/replacement.ts'), kind: 'file' },
+        ],
+      },
+    ]);
+    expect(store.searchPaths('root-key', '', ['file', 'directory'], 20)).toEqual({
+      kind: 'ready',
+      hits: [
+        { path: 'docs', kind: 'directory' },
+        { path: 'docs/kept.md', kind: 'file' },
+        { path: 'Src', kind: 'directory' },
+        { path: 'src', kind: 'directory' },
+        { path: 'src/kept.ts', kind: 'file' },
+        { path: 'Src/replacement.ts', kind: 'file' },
+      ],
+    });
+  });
+
   it('escapes wildcard characters when deleting a subtree', () => {
     const store = createStore();
     const root = store.upsertRoot({ rootKey: 'root-key', rootPath: '/workspace' }).root;

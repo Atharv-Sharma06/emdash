@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import {
   parsePortableRelativePath,
   portableRelativePathBasename,
@@ -300,6 +300,10 @@ export class SqliteFileSearchStore implements RootCatalogStore, PathIndexStore {
     for (const patch of patches) {
       switch (patch.kind) {
         case 'upsert':
+          // A file has no children: drop what a directory left below the same path.
+          if (patch.entry.kind === 'file') {
+            this.deleteEntries(rootId, generation, descendantsOf(patch.entry.path));
+          }
           this.insertEntries(rootId, generation, [patch.entry]);
           break;
         case 'delete-subtree':
@@ -342,10 +346,11 @@ export class SqliteFileSearchStore implements RootCatalogStore, PathIndexStore {
     const pathCondition =
       subtree === ''
         ? undefined
-        : or(
-            eq(pathEntries.relativePath, subtree),
-            sql<boolean>`${pathEntries.relativePath} LIKE ${`${escapeLike(subtree)}/%`} ESCAPE '\\'`
-          );
+        : or(eq(pathEntries.relativePath, subtree), descendantsOf(subtree));
+    this.deleteEntries(rootId, generation, pathCondition);
+  }
+
+  private deleteEntries(rootId: number, generation: number, pathCondition: SQL | undefined): void {
     this.handle.db
       .delete(pathEntries)
       .where(
@@ -413,8 +418,14 @@ function assertPathKinds(kinds: readonly PathEntryKind[]): void {
   if (kinds.length < 1) throw new Error('At least one path kind is required');
 }
 
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, (character) => `\\${character}`);
+/**
+ * Matches exactly the paths below `parent`, as a range the (root, generation, path) index can
+ * seek. '0' is the character after '/', so under the column's BINARY collation only
+ * '<parent>/...' sorts between the two bounds. LIKE is not exact: it folds ASCII case.
+ */
+function descendantsOf(parent: PortableRelativePath): SQL<boolean> {
+  const path = pathEntries.relativePath;
+  return sql<boolean>`(${path} > ${`${parent}/`} AND ${path} < ${`${parent}0`})`;
 }
 
 function changesAsNumber(changes: number | bigint): number {
