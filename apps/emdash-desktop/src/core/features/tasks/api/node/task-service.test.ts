@@ -61,6 +61,7 @@ function makeService() {
     ),
   };
   const sessions = {
+    forceRemoveTask: vi.fn(async () => {}),
     getTask: vi.fn(() => ({ id: 'retained-session' })),
   };
   const db = {
@@ -369,6 +370,17 @@ function makeLifecycleService(
   };
 }
 
+/** The three ways a task deletion reaches the service. */
+function deleteThrough(
+  service: TaskService,
+  entry: 'deleteTask' | 'deleteTasks' | 'delete',
+  taskId: string
+): Promise<unknown> {
+  if (entry === 'deleteTask') return service.deleteTask('project-1', taskId);
+  if (entry === 'deleteTasks') return service.deleteTasks('project-1', [taskId]);
+  return service.delete({ taskId });
+}
+
 describe('TaskService cleanup and activation ordering', () => {
   it.each([
     { mounted: false, stalledAt: 'participants' },
@@ -476,6 +488,57 @@ describe('TaskService cleanup and activation ordering', () => {
     expect(fixture.sessions.getTask('task-1')).toBeUndefined();
     expect((await fixture.service.provisionWorkspace('task-1')).success).toBe(true);
     expect(fixture.hostActivate).toHaveBeenCalledOnce();
+  });
+
+  it.each(['deleteTask', 'deleteTasks', 'delete'] as const)(
+    'deactivates a shared workspace on the last archive after %s removed its other task',
+    async (entry) => {
+      const fixture = makeLifecycleService();
+      expect((await fixture.service.provisionWorkspace('task-1')).success).toBe(true);
+      // A second task mounted on the same workspace, as on a repository root.
+      await fixture.sessions.registerTask(
+        'task-2',
+        {
+          taskProvider: {
+            taskId: 'task-2',
+            conversations: { destroyAll: vi.fn(async () => {}), detachAll: vi.fn(async () => {}) },
+          },
+          persistData: { workspaceId: 'workspace-1' },
+        } as never,
+        'project-1'
+      );
+      operationMocks.deleteTask.mockResolvedValueOnce(ok({ worktreeRemoved: false }));
+
+      await deleteThrough(fixture.service, entry, 'task-2');
+
+      expect(fixture.sessions.getTask('task-2')).toBeUndefined();
+      // task-1 still uses the workspace.
+      expect(fixture.deactivateParticipants).not.toHaveBeenCalled();
+      expect(fixture.hostDeactivate).not.toHaveBeenCalled();
+
+      expect(await fixture.sessions.teardownTask('task-1', 'archive', 'workspace-1')).toEqual(ok());
+      expect(fixture.deactivateParticipants).toHaveBeenCalledOnce();
+      expect(fixture.hostDeactivate).toHaveBeenCalledOnce();
+    }
+  );
+
+  it.each(
+    (['deleteTask', 'deleteTasks', 'delete'] as const).flatMap((entry) => [
+      // The task is gone in both of these; only its worktree stayed in the first.
+      [entry, 'worktree-not-removed', false] as const,
+      [entry, 'task-not-found', false] as const,
+      // Refused: the task still exists.
+      [entry, 'project-deleting', true] as const,
+    ])
+  )('after %s reports %s, the task is still mounted: %s', async (entry, type, mounted) => {
+    const fixture = makeLifecycleService();
+    expect((await fixture.service.provisionWorkspace('task-1')).success).toBe(true);
+    operationMocks.deleteTask.mockResolvedValueOnce(err({ type, message: type }));
+
+    // Some of these reject; only the session matters here.
+    await deleteThrough(fixture.service, entry, 'task-1').catch(() => undefined);
+
+    expect(fixture.sessions.getTask('task-1') !== undefined).toBe(mounted);
   });
 
   it('does not run cleanup whose timeout expired while activation was still in progress', async () => {

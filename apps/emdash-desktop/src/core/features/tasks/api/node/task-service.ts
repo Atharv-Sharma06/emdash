@@ -559,6 +559,9 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
     const result = await deleteTask(this.dependencies.deletion, input);
     const deleted = result.success || result.error.type === WORKTREE_NOT_REMOVED;
     if (deleted && row) this.notifyTaskDeleted(input.taskId, row.projectId);
+    if (deleted || result.error.type === 'task-not-found') {
+      await this.dropDeletedTaskSession(input.taskId);
+    }
     return result;
   }
 
@@ -585,11 +588,26 @@ export class TaskService implements Hookable<TaskLifecycleHooks> {
       throw new Error(result.error.message);
     }
     this.notifyTaskDeleted(taskId, projectId);
+    await this.dropDeletedTaskSession(taskId);
     return { worktreeError, worktreeRemoved: result.success && result.data.worktreeRemoved };
   }
 
   notifyTaskDeleted(taskId: string, projectId: string): void {
     this._hooks.callHookBackground('task:deleted', taskId, projectId);
+  }
+
+  /**
+   * A deleted task is no longer mounted. Left registered, its session would keep counting
+   * as a user of its workspace, and a shared workspace would stay active after the last
+   * task on it is archived.
+   */
+  private async dropDeletedTaskSession(taskId: string): Promise<void> {
+    await this.dependencies.sessions.forceRemoveTask(taskId, 'task deleted').catch((error) => {
+      log.warn('TaskService: failed to drop deleted task session', {
+        taskId,
+        error: String(error),
+      });
+    });
   }
 
   async deleteTasks(
