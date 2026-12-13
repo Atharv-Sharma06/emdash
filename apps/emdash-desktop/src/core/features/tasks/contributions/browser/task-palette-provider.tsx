@@ -32,6 +32,8 @@ export function listNotificationTasks(
 
     for (const [taskId, taskStore] of taskManager.tasks) {
       if (!isRegistered(taskStore)) continue;
+      // Archived Tasks cannot be opened; ones loaded at startup still own a conversation store.
+      if (taskStore.data.archivedAt) continue;
       const conversations = conversationRegistry.get(taskId);
       if (!conversations) continue;
 

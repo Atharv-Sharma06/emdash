@@ -101,4 +101,45 @@ describe('task palette inventory', () => {
     expect(get).toHaveBeenCalledWith(taskManagerStoreToken);
     expect(mocks.getConversationManager).toHaveBeenCalledWith('task-1');
   });
+
+  it('leaves out archived Tasks whose agent status is still unseen', () => {
+    const tasks = new Map<string, TaskStore>([
+      ['task-active', task('task-active', 'Active task', 'unprovisioned')],
+      [
+        'task-archived',
+        {
+          state: 'unprovisioned',
+          data: {
+            id: 'task-archived',
+            name: 'Archived task',
+            archivedAt: '2026-01-02T00:00:00.000Z',
+          },
+        } as TaskStore,
+      ],
+    ]);
+    const projectStore = {
+      context: {
+        kind: 'available',
+        context: { project: { id: 'project-1' }, get: () => ({ tasks }) },
+      },
+    } as unknown as ProjectStore;
+    // Task stores loaded at startup own a conversation store even when the Task is archived.
+    mocks.getConversationManager.mockReturnValue({
+      taskStatus: 'completed',
+      conversations: new Map([
+        [
+          'conversation-1',
+          {
+            data: { id: 'conversation-1', title: 'Finished work' },
+            seen: false,
+            indicatorStatus: 'completed',
+          },
+        ],
+      ]),
+    });
+
+    expect(listNotificationTasks([projectStore]).map((entry) => entry.taskId)).toEqual([
+      'task-active',
+    ]);
+  });
 });
