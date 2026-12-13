@@ -106,6 +106,9 @@ export class SearchService {
     conversationEvents.on('conversation:renamed', (conversationId, projectId, taskId, newTitle) => {
       this.upsertConversationById(conversationId, projectId, taskId, newTitle);
     });
+    conversationEvents.on('conversation:linked', (conversation) =>
+      this.upsertConversation(conversation)
+    );
     conversationEvents.on('conversation:deleted', (conversationId) =>
       this.removeByType('conversation', conversationId)
     );

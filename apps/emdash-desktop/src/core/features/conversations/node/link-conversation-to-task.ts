@@ -1,4 +1,5 @@
 import { and, eq, isNull } from 'drizzle-orm';
+import { conversationEvents } from '@core/features/conversations/api/node/conversation-events';
 import { createConversationRegistry } from '@core/features/conversations/api/node/registry';
 import { mapConversationRowToConversation } from '@core/features/conversations/api/node/utils';
 import type { AppDb } from '@core/services/app-db/node/db';
@@ -41,6 +42,9 @@ export async function linkConversationToTask(
   if (!conversation || registry.annotate(row.id, owner) !== 1) {
     throw new Error(`Could not link conversation ${row.id} to task ${taskId}`);
   }
+
+  // Search indexes a conversation under its task, so its index row has to follow the link.
+  conversationEvents._emit('conversation:linked', conversation);
 
   // Only task membership changed; the host conversation was neither destroyed nor started.
   if (row.projectId !== null && row.taskId !== null) {

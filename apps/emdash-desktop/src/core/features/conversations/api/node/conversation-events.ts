@@ -10,6 +10,8 @@ export type ConversationCrudHooks = {
     taskId: string,
     newTitle: string
   ) => void | Promise<void>;
+  /** Not a lifecycle event: only the task the conversation belongs to changed. */
+  'conversation:linked': (conversation: Conversation) => void | Promise<void>;
   'conversation:deleted': (conversationId: string) => void | Promise<void>;
 };
 

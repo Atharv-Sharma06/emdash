@@ -497,7 +497,10 @@ describe('device-local task membership over Wire', () => {
     seed(a);
     const lifecycle = vi.spyOn(conversationEvents, '_emit');
     await link(b);
-    expect(lifecycle).not.toHaveBeenCalled();
+    // Only the membership hook that moves the search row: never created, renamed or deleted.
+    expect(lifecycle.mock.calls).toEqual([
+      ['conversation:linked', expect.objectContaining({ id: 'chat', ...b })],
+    ]);
     expect(events.map((event) => event.type)).toEqual(['deleted', 'created']);
   });
 });
