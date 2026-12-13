@@ -153,6 +153,7 @@ export function createMcpAdapter(shape: McpConfigShape) {
   ): Promise<void> {
     const content = await fs.read(filePath);
     if (!content) return;
+    let output: string;
     try {
       const parsed = parseMcpFile(content, shape.format);
       const servers = getServers(parsed, serversKey, serversKeyIsLiteral) ?? {};
@@ -161,12 +162,14 @@ export function createMcpAdapter(shape: McpConfigShape) {
         Object.entries(servers as Record<string, unknown>).filter(([k]) => k !== name)
       );
       setServers(parsed, filtered, serversKey, serversKeyIsLiteral);
-      const output =
+      output =
         shape.format === 'json' ? JSON.stringify(parsed, null, 2) + '\n' : stringifyTOML(parsed);
-      await fs.write(filePath, output);
     } catch {
       // ignore parse errors in legacy files
+      return;
     }
+    // Written outside the try so that a failed write reaches the caller.
+    await fs.write(filePath, output);
   }
 
   return {

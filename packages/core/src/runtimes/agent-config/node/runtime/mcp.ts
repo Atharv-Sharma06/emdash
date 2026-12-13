@@ -62,7 +62,11 @@ export class AgentMcpConfigManager {
             if (idx >= 0) regs[idx] = next;
             else regs = [...regs, next];
           } else if (idx >= 0) {
-            regs.splice(idx, 1);
+            // Remove just this entry, from every file the provider reads it from. Writing the
+            // list back reaches only the canonical file, so a legacy copy would be read again.
+            const removed = await this.deps.agentHost.removeMcpServer(agentId, server.name, env);
+            if (!removed.success) throw new Error(agentHostErrorMessage(removed.error));
+            continue;
           } else {
             // Nothing changes for this provider: leave its file as it is.
             continue;

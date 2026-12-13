@@ -6,7 +6,8 @@
  * 1. Merge: every listed server names exactly the providers whose file has it, and it is
  *    runnable (has a command or a url) whenever any of those providers' entries is.
  * 2. Isolation: `saveServer(S)` leaves every other server in every provider's file as it was,
- *    puts S in exactly the selected providers' files, and removes it from the others.
+ *    puts S in exactly the selected providers' files, and removes it from the others, including
+ *    from a legacy file such a provider still reads.
  * 3. Untouched: `saveServer(S)` does not write, create or reformat the file of a provider that
  *    is not selected and does not hold S, even when the adapter cannot parse that file.
  *
@@ -37,7 +38,7 @@ import type { AgentConfigRuntimeDeps } from './types';
 const PROVIDERS = {
   alpha: passthroughMcpAdapter('alpha.json'),
   beta: codexMcpAdapter('beta.toml'),
-  gamma: opencodeMcpAdapter('gamma.json', []),
+  gamma: opencodeMcpAdapter('gamma.json', ['gamma-legacy.json']),
 } as const;
 type ProviderId = keyof typeof PROVIDERS;
 const IDS = Object.keys(PROVIDERS) as ProviderId[];
@@ -69,6 +70,10 @@ function makeManager(fs: PluginFs) {
       regs: Parameters<(typeof PROVIDERS)[ProviderId]['writeServers']>[1]
     ) => {
       await PROVIDERS[id].writeServers(fs, regs);
+      return ok();
+    },
+    removeMcpServer: async (id: ProviderId, serverName: string) => {
+      await PROVIDERS[id].removeServer(fs, serverName);
       return ok();
     },
   };
@@ -221,6 +226,77 @@ describe('AgentMcpConfigManager', () => {
         }
       )
     );
+  });
+
+  it('removes the server from the legacy file of a deselected provider', async () => {
+    const fs = memoryFs();
+    const other = { type: 'local', command: ['npx', 'other-mcp'] };
+    fs.files.set(
+      'gamma-legacy.json',
+      JSON.stringify({ mcp: { docs: { type: 'local', command: ['npx', 'docs-mcp'] }, other } })
+    );
+    const manager = makeManager(fs);
+
+    const result = await manager.saveServer({
+      name: 'docs',
+      transport: 'stdio',
+      command: 'npx',
+      args: ['docs-mcp'],
+      providers: ['alpha'],
+    });
+
+    expect(result.success).toBe(true);
+    const listed = await manager.refresh();
+    expect(listed.find((server) => server.name === 'docs')?.providers).toEqual(['alpha']);
+    // Only that entry goes: the rest of the legacy file stays, and no canonical file appears.
+    expect(JSON.parse(fs.files.get('gamma-legacy.json')!)).toEqual({ mcp: { other } });
+    expect(fs.files.has('gamma.json')).toBe(false);
+  });
+
+  it('removes the legacy copy too when the canonical file holds the server', async () => {
+    const fs = memoryFs();
+    const holding = (command: string) =>
+      JSON.stringify({ mcp: { docs: { type: 'local', command: [command] } } });
+    fs.files.set('gamma.json', holding('new-docs-mcp'));
+    fs.files.set('gamma-legacy.json', holding('old-docs-mcp'));
+
+    const result = await makeManager(fs).saveServer({
+      name: 'docs',
+      transport: 'stdio',
+      command: 'new-docs-mcp',
+      providers: ['alpha'],
+    });
+
+    expect(result.success).toBe(true);
+    // Otherwise the older legacy entry would be read in place of the removed one.
+    expect(await PROVIDERS.gamma.readServers(fs)).toEqual([]);
+  });
+
+  it('reports a config write that fails while a provider is deselected', async () => {
+    const fs = memoryFs();
+    fs.files.set(
+      'gamma.json',
+      JSON.stringify({ mcp: { docs: { type: 'local', command: ['npx'] } } })
+    );
+    const readOnlyGamma: PluginFs = {
+      ...fs,
+      write: async (path, content) => {
+        if (path === 'gamma.json') throw new Error('EACCES: permission denied');
+        await fs.write(path, content);
+      },
+    };
+
+    const result = await makeManager(readOnlyGamma).saveServer({
+      name: 'docs',
+      transport: 'stdio',
+      command: 'npx',
+      providers: ['alpha'],
+    });
+
+    expect(result).toEqual({
+      success: false,
+      error: { type: 'io', message: 'EACCES: permission denied' },
+    });
   });
 
   it('leaves the files of unselected providers without the server untouched', async () => {

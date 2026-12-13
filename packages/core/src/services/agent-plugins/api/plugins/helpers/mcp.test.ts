@@ -107,6 +107,20 @@ describe('createMcpAdapter (single path)', () => {
     const result = await adapter.readServers(fs);
     expect(result.map((r) => r.name)).toEqual(['keep']);
   });
+
+  it('removeServer reports a write that fails', async () => {
+    const fs = createMemoryFs({
+      '.test/mcp.json': jsonFile({ mcpServers: { gone: { command: 'y' } } }),
+    });
+    const readOnly: PluginFs = {
+      ...fs,
+      write: async () => {
+        throw new Error('EACCES: permission denied');
+      },
+    };
+
+    await expect(adapter.removeServer(readOnly, 'gone')).rejects.toThrow('EACCES');
+  });
 });
 
 // ── legacyReadPaths: merge semantics ────────────────────────────────────────
@@ -167,6 +181,23 @@ describe('createMcpAdapter with legacyReadPaths', () => {
     await expect(adapter.removeServer(fs, 'missing')).resolves.not.toThrow();
     const result = await adapter.readServers(fs);
     expect(result).toHaveLength(1);
+  });
+
+  it('removeServer skips a file it cannot parse and still removes from the others', async () => {
+    const malformed = 'not valid json { }{{';
+    const fs = createMemoryFs({
+      '.canonical/mcp.json': malformed,
+      '.legacy/mcp.json': jsonFile({
+        mcpServers: { gone: { command: 'l' }, keep: { command: 'k' } },
+      }),
+    });
+
+    await adapter.removeServer(fs, 'gone');
+
+    expect(await fs.read('.canonical/mcp.json')).toBe(malformed);
+    expect(JSON.parse((await fs.read('.legacy/mcp.json'))!)).toEqual({
+      mcpServers: { keep: { command: 'k' } },
+    });
   });
 
   it('handles missing canonical file gracefully on read', async () => {
