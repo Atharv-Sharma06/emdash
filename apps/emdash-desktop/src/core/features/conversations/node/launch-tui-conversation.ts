@@ -1,6 +1,9 @@
 import { KeyedMutex } from '@emdash/shared/concurrency';
 import { and, eq } from 'drizzle-orm';
-import { conversationRegistryTable as conversations } from '@core/features/conversations/api/node/registry';
+import {
+  conversationRegistryTable as conversations,
+  liveConversations,
+} from '@core/features/conversations/api/node/registry';
 import type { EnsureConversationSessionOutcome } from '@core/features/conversations/api/node/types';
 import { mapConversationRowToConversation } from '@core/features/conversations/api/node/utils';
 import { resolveTask } from '@core/features/projects/api/node/utils';
@@ -45,7 +48,10 @@ export async function launchTuiConversation({
         and(
           eq(conversations.id, conversationId),
           eq(conversations.projectId, projectId),
-          eq(conversations.taskId, taskId)
+          eq(conversations.taskId, taskId),
+          // A deleted conversation keeps its row, untracked. Launching it would bring back
+          // the agent that the delete just killed.
+          liveConversations()
         )
       )
       .limit(1);

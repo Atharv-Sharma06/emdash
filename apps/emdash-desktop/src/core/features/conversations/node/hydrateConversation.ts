@@ -1,5 +1,8 @@
 import { and, eq } from 'drizzle-orm';
-import { conversationRegistryTable as conversations } from '@core/features/conversations/api/node/registry';
+import {
+  conversationRegistryTable as conversations,
+  liveConversations,
+} from '@core/features/conversations/api/node/registry';
 import type { TaskSessionManager } from '@core/features/tasks/api/node/task-session-manager';
 import type { TelemetryService } from '@core/primitives/telemetry/api/telemetry';
 import type { AppDb } from '@core/services/app-db/node/db';
@@ -21,7 +24,8 @@ export async function hydrateConversation(
       and(
         eq(conversations.id, conversationId),
         eq(conversations.projectId, projectId),
-        eq(conversations.taskId, taskId)
+        eq(conversations.taskId, taskId),
+        liveConversations()
       )
     )
     .limit(1);
