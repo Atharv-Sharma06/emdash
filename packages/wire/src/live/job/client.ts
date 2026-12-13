@@ -46,7 +46,7 @@ export class LiveJobClient<P, R, E> {
   private lastProgressCount = 0;
   private hasSeeded = false;
   private settled = false;
-  /** Set by `fail()`: the job's state cannot be transferred, so nothing will settle it. */
+  /** Set by `fail()`: the job's result will never arrive, so nothing else will settle it. */
   private failure: Error | undefined;
   private disposed = false;
   private readonly clock: Clock;
@@ -108,7 +108,8 @@ export class LiveJobClient<P, R, E> {
   }
 
   /**
-   * The job's state cannot be transferred (`TOO_LARGE`): its result will never arrive, so it
+   * The job's result will never arrive: its state cannot be transferred (`TOO_LARGE`), or the
+   * attachment to it ended for good (e.g. its host restarted and no longer knows the job). It
    * rejects with that error now. No-op once the job settled.
    */
   fail(error: Error): void {

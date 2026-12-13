@@ -92,6 +92,13 @@ callbacks, ref-counted attachment, and terminal-state retention. If the job fail
 rejects with `LiveJobCancelledError`. Progress emitted by a seed is suppressed so
 reattaching clients do not replay old progress as fresh events.
 
+`result` rejects with a `WireError` instead when the job's state can no longer
+reach the replica: the state is too large to transfer (`TOO_LARGE`), or a
+reattach failed with `retrying: false` and terminated the attachment, as when a
+reconnect reaches a host process that restarted and no longer knows the job
+(`NOT_FOUND`). That is a wire failure, not a job outcome; see
+[live attachment errors](../api/errors.md#live-attachment-errors).
+
 ## Contract Endpoint
 
 The API contract layer can expose a job directly:

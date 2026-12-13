@@ -2,7 +2,13 @@ import { ok } from '@emdash/shared';
 import { deferred, waitFor } from '@emdash/shared/testing';
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { connect } from '../../api/connect';
 import { defineContract, liveJob } from '../../api/define';
+import { serve } from '../../api/serve';
+import { memoryTransportPair } from '../../api/transports/memory';
+import { replaceableTransport } from '../../api/transports/replaceable';
+import { client } from '../../rpc/client';
+import { createController } from '../../rpc/controller';
 import { createTestWire } from '../../testing';
 import { type LiveJobContext } from '../job';
 import { createLiveJobReplicaCache, type ReplicaJobState } from './job';
@@ -93,6 +99,84 @@ describe('createLiveJobReplicaCache', () => {
     });
 
     await jobs.dispose();
+  });
+});
+
+describe('createLiveJobReplicaCache across a reconnect', () => {
+  /** A host process: the jobs it starts exist only in its controller, and run until `finish`. */
+  function startHost(finish = new Promise<void>(() => {})) {
+    const controller = createController(api, {
+      build: {
+        run: async (input) => {
+          await finish;
+          return ok({ artifact: `${input.name}.zip` });
+        },
+        toError: () => ({ message: 'failed' }),
+      },
+    });
+    return {
+      /** A new link to this process. */
+      link() {
+        const pair = memoryTransportPair();
+        serve(pair.right, controller);
+        return pair.left;
+      },
+    };
+  }
+
+  /** Starts a job over a link that can be replaced, as the link to a restartable host is. */
+  async function startJob(host: ReturnType<typeof startHost>) {
+    const transport = replaceableTransport();
+    transport.install(host.link());
+    const connection = connect(transport);
+    const build = client(api, connection).build;
+    const jobs = createLiveJobReplicaCache(api.build, build);
+    const lease = await jobs.start({ name: 'desktop' });
+    const job = await lease.ready();
+    // A second listener on the job's topic: the topic is attached once this resolves, and it
+    // records what the connection reports when it reattaches the topic.
+    const reattachErrors: string[] = [];
+    await build.handle(job.jobId).attach(() => {}, {
+      onReattachError: (error, context) => reattachErrors.push(`${error.code}:${context.retrying}`),
+    });
+    return {
+      transport,
+      job,
+      reattachErrors,
+      async dispose() {
+        await lease.release();
+        await jobs.dispose();
+        connection.dispose();
+      },
+    };
+  }
+
+  it('rejects the result of a running job whose host restarted and no longer knows it', async () => {
+    const { transport, job, reattachErrors, dispose } = await startJob(startHost());
+
+    // The host process is replaced by one that never started this job.
+    transport.install(startHost().link());
+
+    await expect(job.result).rejects.toMatchObject({ name: 'WireError', code: 'NOT_FOUND' });
+    expect(reattachErrors).toEqual(['NOT_FOUND:false']);
+    await dispose();
+  });
+
+  it('keeps a job running when a reattach fails because the link dropped again', async () => {
+    const gate = deferred<void>();
+    const host = startHost(gate.promise);
+    const { transport, job, reattachErrors, dispose } = await startJob(host);
+
+    // The new link drops before the reattach is answered; the next link reattaches.
+    transport.install(host.link());
+    transport.detach();
+    await waitFor(() => reattachErrors.length === 1);
+    transport.install(host.link());
+    gate.resolve();
+
+    await expect(job.result).resolves.toEqual({ artifact: 'desktop.zip' });
+    expect(reattachErrors).toEqual(['DISCONNECTED:true']);
+    await dispose();
   });
 });
 

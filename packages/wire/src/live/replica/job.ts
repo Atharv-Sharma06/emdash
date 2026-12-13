@@ -102,9 +102,10 @@ export class ReplicaJob<Def extends LiveJobEndpointDef = LiveJobEndpointDef> imp
     });
     this.detachPromise = handle.attach((update) => this.client.applyUpdate(update), {
       onReattach: () => this.client.invalidate(),
-      // The peer cannot send the job's state (too large): its result will never arrive.
-      onReattachError: (error) => {
-        if (error.code !== 'TOO_LARGE') return;
+      // The job's result will never arrive: the peer cannot send its state (too large), or the
+      // reattach failed for good (e.g. the host restarted and no longer knows the job).
+      onReattachError: (error, context) => {
+        if (context.retrying && error.code !== 'TOO_LARGE') return;
         this.client.fail(error);
         void this.detachUpstream();
       },
