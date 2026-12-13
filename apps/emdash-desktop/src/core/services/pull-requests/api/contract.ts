@@ -73,10 +73,17 @@ export const pullRequestsContract = defineContract({
     data: z.void(),
     error: pullRequestErrorSchema,
   }),
+  /**
+   * Runs a manual history pass and resolves once it finishes. Carries no call deadline
+   * (`callTimeoutMs: 0`): the pass reads the history page by page and stops when its call is
+   * cancelled, so a deadline would cancel a long pass partway. Callers bound the call with a
+   * signal instead.
+   */
   refreshHistory: fallible({
     input: repositoryInputSchema,
     data: z.void(),
     error: pullRequestErrorSchema,
+    callTimeoutMs: 0,
   }),
   refreshPullRequest: fallible({
     input: refreshPullRequestInputSchema,
