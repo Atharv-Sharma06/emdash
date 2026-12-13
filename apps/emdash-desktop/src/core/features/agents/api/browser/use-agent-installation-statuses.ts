@@ -70,7 +70,11 @@ export function useAgentInstallationStatuses(host: HostRef) {
 
   const invalidate = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: key });
-  }, [key, queryClient]);
+    // The agents list reads its status from the same snapshot, and Settings → Agents groups by it.
+    void queryClient.invalidateQueries({
+      queryKey: [...AGENTS_METADATA_QUERY_KEY, hostRefKey(host)],
+    });
+  }, [host, key, queryClient]);
 
   const handleOperationResult = useCallback(
     (op: AgentOperation, result: AgentOperationResult, variables: OpVars) => {
