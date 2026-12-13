@@ -4,6 +4,7 @@ import { MessageSquare } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { AgentIcon } from '@core/features/agents/contributions/browser/agent-icon';
 import type { ConversationStore } from '@core/features/conversations/api/browser/conversation-manager';
+import { conversationTabKind } from '@core/features/conversations/api/browser/conversation-tab-kind';
 import { formatConversationTitleForDisplay } from '@core/features/conversations/api/browser/conversation-title-utils';
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import { taskViewDef } from '@core/features/tasks/contributions/views';
@@ -52,8 +53,10 @@ function ConversationPaletteProviderRow({
   const { item } = match;
   const conversation = conversationRegistry.get(item.taskId)?.conversations.get(item.id);
   const handleSelect = () => {
+    // Read the type on select: this row can render before the task's conversations load.
+    const type = conversationRegistry.get(item.taskId)?.conversations.get(item.id)?.data.type;
     getTaskComposition(item.projectId, item.taskId)?.paneLayout.open(
-      'conversation',
+      conversationTabKind(type),
       { conversationId: item.id },
       { preview: false }
     );

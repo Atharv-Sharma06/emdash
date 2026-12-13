@@ -8,6 +8,7 @@ import { TaskPaletteRow } from './task-palette-row';
 const state = vi.hoisted(() => ({
   navigate: vi.fn(),
   openConversation: vi.fn(),
+  getConversations: vi.fn(),
   taskStore: undefined as TaskStore | undefined,
 }));
 
@@ -24,7 +25,11 @@ vi.mock('@core/features/conversations/api/browser/conversation-selectors', () =>
 }));
 
 vi.mock('@core/features/conversations/api/browser/stores/conversation-registry', () => ({
-  conversationRegistry: { get: () => undefined },
+  conversationRegistry: { get: state.getConversations },
+}));
+
+vi.mock('@core/features/agents/contributions/browser/agent-icon', () => ({
+  AgentIcon: ({ id }: { id: string }) => <span data-agent-id={id} />,
 }));
 
 vi.mock('@core/features/workbench/api/browser/task-composition-selectors', () => ({
@@ -46,6 +51,7 @@ describe('TaskPaletteRow', () => {
   beforeEach(() => {
     state.navigate.mockReset();
     state.openConversation.mockReset();
+    state.getConversations.mockReset();
     state.taskStore = {
       data: { id: 'task-1', name: 'Fix login' },
     } as TaskStore;
@@ -91,6 +97,62 @@ describe('TaskPaletteRow', () => {
         params: { projectId: 'project-1', taskId: 'task-1' },
       })
     );
+  });
+
+  it.each([
+    { type: 'acp', kind: 'acp-chat' },
+    { type: 'pty', kind: 'conversation' },
+  ])('opens current-task $type conversations in the $kind tab', ({ type, kind }) => {
+    const onSelect = vi.fn();
+    const conversations = new Map([
+      [
+        'conversation-1',
+        {
+          data: { id: 'conversation-1', providerId: 'opencode', title: 'Finished work', type },
+          indicatorStatus: 'completed',
+        },
+      ],
+    ]);
+    state.getConversations.mockImplementation((taskId: string) =>
+      taskId === 'task-1' ? { conversations } : undefined
+    );
+
+    act(() => {
+      root.render(
+        <Command>
+          <TaskPaletteRow
+            value="tasks:conversation-1"
+            onSelect={onSelect}
+            match={{
+              id: 'notification:conversation:conversation-1',
+              title: 'Finished work',
+              section: 'Notifications',
+              relevance: { band: 'exact', score: 1 },
+              target: {
+                kind: 'conversation',
+                projectId: 'project-1',
+                taskId: 'task-1',
+                conversationId: 'conversation-1',
+                keepCurrentTask: true,
+              },
+            }}
+          />
+        </Command>
+      );
+    });
+
+    expect(container.querySelector('[data-agent-id="opencode"]')).not.toBeNull();
+    act(() => {
+      container.querySelector<HTMLElement>('[cmdk-item]')!.click();
+    });
+
+    expect(state.openConversation).toHaveBeenCalledWith(
+      kind,
+      { conversationId: 'conversation-1' },
+      { preview: false }
+    );
+    expect(onSelect).toHaveBeenCalledOnce();
+    expect(state.navigate).not.toHaveBeenCalled();
   });
 
   it('opens a current-task conversation without navigating away', () => {

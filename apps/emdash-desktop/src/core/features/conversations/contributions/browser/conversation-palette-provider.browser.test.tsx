@@ -72,6 +72,112 @@ describe('ConversationPaletteProviderRow', () => {
     expect(conversationsPaletteProviderDefs).toEqual([conversationPaletteProviderDef]);
   });
 
+  it.each([
+    { type: 'acp', kind: 'acp-chat' },
+    { type: 'pty', kind: 'conversation' },
+  ])('opens $type conversations in the $kind tab', async ({ type, kind }) => {
+    const open = vi.fn();
+    const conversations = new Map([
+      [
+        'conversation-1',
+        {
+          data: { id: 'conversation-1', providerId: 'opencode', title: 'Review', type },
+          indicatorStatus: null,
+        },
+      ],
+    ]);
+    mocks.getConversationManager.mockImplementation((taskId: string) =>
+      taskId === 'task-1' ? { conversations } : undefined
+    );
+    mocks.getTaskComposition.mockReturnValue({ paneLayout: { open } });
+    const match: ConversationPaletteMatch = {
+      id: 'conversation-1',
+      title: 'Review',
+      section: 'Recent Conversations',
+      relevance: { band: 'fuzzy', score: 0, contextAffinity: 1 },
+      item: {
+        kind: 'conversation',
+        id: 'conversation-1',
+        projectId: 'project-1',
+        taskId: 'task-1',
+        title: 'Review',
+        subtitle: '',
+        score: 0,
+      },
+    };
+    const Row = conversationPaletteProviderDef.render;
+
+    await act(async () => {
+      root.render(
+        <Command>
+          <Command.List>
+            <Row match={match} value="conversations:conversation-1" onSelect={vi.fn()} />
+          </Command.List>
+        </Command>
+      );
+    });
+    expect(host.querySelector('[data-agent-id="opencode"]')).not.toBeNull();
+    await act(async () => {
+      host.querySelector<HTMLElement>('[cmdk-item]')?.click();
+    });
+
+    expect(open).toHaveBeenCalledWith(
+      kind,
+      { conversationId: 'conversation-1' },
+      { preview: false }
+    );
+  });
+
+  it('opens the acp-chat tab for an ACP conversation loaded after the row rendered', async () => {
+    const open = vi.fn();
+    const conversations = new Map<string, unknown>();
+    mocks.getConversationManager.mockImplementation((taskId: string) =>
+      taskId === 'task-1' ? { conversations } : undefined
+    );
+    mocks.getTaskComposition.mockReturnValue({ paneLayout: { open } });
+    const match: ConversationPaletteMatch = {
+      id: 'conversation-1',
+      title: 'Review',
+      section: 'Recent Conversations',
+      relevance: { band: 'fuzzy', score: 0, contextAffinity: 1 },
+      item: {
+        kind: 'conversation',
+        id: 'conversation-1',
+        projectId: 'project-1',
+        taskId: 'task-1',
+        title: 'Review',
+        subtitle: '',
+        score: 0,
+      },
+    };
+    const Row = conversationPaletteProviderDef.render;
+
+    await act(async () => {
+      root.render(
+        <Command>
+          <Command.List>
+            <Row match={match} value="conversations:conversation-1" onSelect={vi.fn()} />
+          </Command.List>
+        </Command>
+      );
+    });
+    expect(host.querySelector('[data-agent-id]')).toBeNull();
+    // The task's conversations finish loading after the palette rendered this row.
+    conversations.set('conversation-1', {
+      data: { id: 'conversation-1', providerId: 'opencode', title: 'Review', type: 'acp' },
+      indicatorStatus: null,
+    });
+    await act(async () => {
+      host.querySelector<HTMLElement>('[cmdk-item]')?.click();
+    });
+
+    expect(open).toHaveBeenCalledWith(
+      'acp-chat',
+      { conversationId: 'conversation-1' },
+      { preview: false }
+    );
+  });
+
   it('preserves conversation presentation, status, opening, and task navigation', async () => {
     const open = vi.fn();
     const onSelect = vi.fn();

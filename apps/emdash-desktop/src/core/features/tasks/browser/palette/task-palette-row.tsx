@@ -4,6 +4,7 @@ import { GitBranch, MessageSquare } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { AgentIcon } from '@core/features/agents/contributions/browser/agent-icon';
 import { taskAgentStatus } from '@core/features/conversations/api/browser/conversation-selectors';
+import { conversationTabKind } from '@core/features/conversations/api/browser/conversation-tab-kind';
 import { formatConversationTitleForDisplay } from '@core/features/conversations/api/browser/conversation-title-utils';
 import { conversationRegistry } from '@core/features/conversations/api/browser/stores/conversation-registry';
 import { getTaskStore } from '@core/features/tasks/api/browser/task-state/task-selectors';
@@ -31,8 +32,11 @@ export const TaskPaletteRow = observer(function TaskPaletteRow({
       return;
     }
 
+    const conversation = conversationRegistry
+      .get(target.taskId)
+      ?.conversations.get(target.conversationId);
     getTaskComposition(target.projectId, target.taskId)?.paneLayout.open(
-      'conversation',
+      conversationTabKind(conversation?.data.type),
       { conversationId: target.conversationId },
       { preview: false }
     );
